@@ -63,8 +63,9 @@ void GaggiuinoPsm::interrupt() { instance->edge(); }
 
 void GaggiuinoPsm::stop() {
     coffee::Guard lock;
-    duty = phase = residue = 0;
-    authorized = fire = false;
+    duty = 0;
+    authorized = false;
+    state.clear();
     coffee::gateOff();
 }
 void GaggiuinoPsm::loseCadence(Loss reason) {
@@ -98,8 +99,7 @@ void GaggiuinoPsm::set(unsigned value) {
     }
     duty = value;
     if (!value) {
-        phase = residue = 0;
-        fire = false;
+        state.clear();
         coffee::gateOff();
     }
 }
@@ -150,13 +150,7 @@ void GaggiuinoPsm::edge() {
     DIAG(++stats.edges);
     if (measuring || !qualified || !authorized || !duty || coffee::faults || token != coffee::generation[coffee::Pump])
         return;
-    if (!phase) {
-        residue += duty;
-        fire = residue >= 100;
-        if (fire)
-            residue -= 100;
-    }
-    phase = (phase + 1) % divider;
+    const bool fire = state.advance(duty, divider);
     if (!fire)
         DIAG(++stats.skipped);
     else if (TIM2->CR1 & TIM_CR1_CEN)
@@ -183,6 +177,11 @@ void GaggiuinoPsm::report() {
     {
         coffee::Guard lock;
         snapshot = stats;
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+        reportedBase.fired += snapshot.fired;
+        reportedBase.skipped += snapshot.skipped;
+        reportedBase.busy += snapshot.busy;
+#endif
         stats = {};
         cps = qualifiedCps;
         div = divider;
@@ -202,3 +201,14 @@ void GaggiuinoPsm::report() {
              (unsigned long)snapshot.skipped, (unsigned long)snapshot.busy);
 #endif
 }
+
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+GaggiuinoPsm::TraceCounters GaggiuinoPsm::traceCountersLocked() const {
+    return {reportedBase.fired + stats.fired, reportedBase.skipped + stats.skipped, reportedBase.busy + stats.busy};
+}
+
+GaggiuinoPsm::TraceOutput GaggiuinoPsm::traceOutputLocked() const {
+    const uint8_t d = duty > 100u ? 100u : static_cast<uint8_t>(duty);
+    return {d, qualified, authorized && token == coffee::generation[coffee::Pump]};
+}
+#endif

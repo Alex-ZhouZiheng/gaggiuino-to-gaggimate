@@ -32,7 +32,16 @@ void PressureController::filterSetpoint(float rawSetpoint) {
     float d2r =
         (omega * omega) * (rawSetpoint - _filteredSetpoint) - 2.0f * _setpointFilterDamping * omega * _filteredSetpointDerivative;
     _filteredSetpointDerivative += std::clamp(d2r * _dt, -_maxPressureRate, _maxPressureRate);
+    if (_setpointSlewRate > 0.0f) {
+        _filteredSetpointDerivative = std::clamp(_filteredSetpointDerivative, -_setpointSlewRate, _setpointSlewRate);
+    }
     _filteredSetpoint += _filteredSetpointDerivative * _dt;
+}
+
+void PressureController::seedSetpointFilter(float pressure) {
+    _filteredSetpoint = pressure;
+    _filteredSetpointDerivative = 0.0f;
+    _setpointFilterInitialized = true;
 }
 
 void PressureController::initSetpointFilter(float val) {
@@ -255,7 +264,7 @@ void PressureController::virtualScale() {
 float PressureController::getPumpDutyCycleForPressure() {
     // COMMAND IS ACTUALLY ZERO: The profile is asking for no pressure (ex: blooming phase)
     // Until otherwise, make the controller ready to start as if it is a new shot coming
-    if (*_rawPressureSetpoint < 0.2f) {
+    if (*_rawPressureSetpoint < kPressureOffThreshold) {
         initSetpointFilter();
         _errorIntegral = 0.0f;
         *_ctrlOutput = 0.0f;
@@ -316,7 +325,14 @@ float PressureController::getPumpDutyCycleForPressure() {
 }
 
 void PressureController::reset() {
-    initSetpointFilter(_filteredPressureSensor);
+    if (_setpointSlewRate > 0.0f) {
+        // Clamp reset seed to a positive target so high sealed-line residual pressure
+        // does not drag a low pre-infusion target down slowly under slew limiting.
+        const float target = *_rawPressureSetpoint;
+        seedSetpointFilter(target > 0.0f ? std::min(_filteredPressureSensor, target) : _filteredPressureSensor);
+    } else {
+        initSetpointFilter(_filteredPressureSensor);
+    }
     _errorIntegral = 0.0f;
     _pumpFlowRate = 0.0f;
     _puckSaturationVolume = 0.0f;

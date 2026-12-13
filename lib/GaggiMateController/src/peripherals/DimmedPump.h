@@ -2,6 +2,12 @@
 #define DIMMEDPUMP_H
 #ifdef ARDUINO_ARCH_STM32
 #include <GaggiuinoPsm.h>
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+#include <GaggiuinoControlLog.h>
+#endif
+#if GM_CONTROL_TIMING
+#include <GaggiuinoControlTiming.h>
+#endif
 #else
 #include "PSM.h"
 #endif
@@ -62,6 +68,14 @@ class DimmedPump : public Pump {
     bool resetController = true, tareRequested = false;
     bool coeffPending = false, twoPointCoeff = false;
     float coeff[4]{};
+#if GM_CONTROL_TIMING
+    coffee::control_timing::TimingHistogram _timingHist{};
+    uint32_t _plannedIntervalUs = 20000u;
+#endif
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+    uint32_t _traceSeq = 0;
+    coffee::control_log::CounterTracker _traceCounters{};
+#endif
 #else
     PSM _psm;
 #endif

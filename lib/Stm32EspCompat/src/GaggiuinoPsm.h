@@ -1,4 +1,5 @@
 #pragma once
+#include "GaggiuinoPsmState.h"
 #include "GaggiuinoSafety.h"
 
 // Zero-cross and gate diagnostics exist only in builds that log (controller-gaggiuino-dev).
@@ -18,6 +19,21 @@ class GaggiuinoPsm {
     void poll();
     // Logs and resets the diagnostic counters. Call from a task, at most about once a second.
     void report();
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+    struct TraceCounters {
+        uint32_t fired;
+        uint32_t skipped;
+        uint32_t busy;
+    };
+    struct TraceOutput {
+        uint8_t duty;
+        bool qualified;
+        bool authorized;
+    };
+    // Caller must hold coffee::Guard.
+    TraceCounters traceCountersLocked() const;
+    TraceOutput traceOutputLocked() const;
+#endif
 
   private:
     enum Loss : uint8_t { NoLoss, NoCapture, Overcapture, LateIsr, OffNominal, NoEdges, LateFire };
@@ -26,8 +42,9 @@ class GaggiuinoPsm {
     static GaggiuinoPsm *instance;
     static void interrupt();
     uint32_t previous = 0, period = 0, qualifiedEdges = 0, token = 0;
-    unsigned duty = 0, residue = 0, divider = 1, phase = 0;
-    bool previousValid = false, measuring = true, qualified = false, authorized = false, fire = false;
+    unsigned duty = 0, divider = 1;
+    GaggiuinoPsmState state{};
+    bool previousValid = false, measuring = true, qualified = false, authorized = false;
 #if GM_PSM_DIAG
     // Written by the zero-cross ISR, read and reset by report() under coffee::Guard.
     struct Stats {
@@ -36,5 +53,8 @@ class GaggiuinoPsm {
         Loss lastLoss;
     } stats{};
     unsigned qualifiedCps = 0;
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+    TraceCounters reportedBase{};
+#endif
 #endif
 };

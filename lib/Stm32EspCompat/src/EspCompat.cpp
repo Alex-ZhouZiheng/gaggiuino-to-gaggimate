@@ -11,6 +11,9 @@
 #include <new>
 #if GM_LOG_LEVEL > 0
 #include "GaggiuinoBenchDiag.h"
+#if GM_CONTROL_LOG
+#include "GaggiuinoControlLog.h"
+#endif
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
 #include <cstring>
@@ -100,7 +103,12 @@ coffee::log::RemoteSink volatile remoteSink;
 void drain(void *) {
     coffee::log::Record record;
     for (;;) {
-        if (xQueueReceive(logs, &record, portMAX_DELAY) == pdTRUE) {
+#if GM_CONTROL_LOG
+        const TickType_t waitTicks = pdMS_TO_TICKS(10);
+#else
+        const TickType_t waitTicks = portMAX_DELAY;
+#endif
+        if (xQueueReceive(logs, &record, waitTicks) == pdTRUE) {
             volatile auto &diag = coffee::bench::diag();
             ++diag.dequeued;
             char line[160];
@@ -113,35 +121,47 @@ void drain(void *) {
                 sink(line, len);
             // The USB IRQ can reset the queue and free class data on disconnect.
             // Make a single bounded enqueue while it cannot invalidate either.
-            coffee::Guard lock;
-            if (!CDC_connected())
-                ++diag.notConnected;
-            else {
-                // Whole lines only: a line that does not fit is dropped, never cut. At most sizeof(line) bytes
-                // are copied here, so the time with interrupts masked stays bounded.
-                size_t room = CDC_TransmitQueue_WriteSize(&TransmitQueue);
-                if (len + 1 < sizeof(line) && len + 1 <= room) {
-                    line[len] = '\n';
-                    CDC_TransmitQueue_Enqueue(&TransmitQueue, reinterpret_cast<uint8_t *>(line), len + 1);
-                    room -= len + 1;
-                    if (droppedLogs) {
-                        char note[48];
-                        int n = snprintf(note, sizeof(note), "W (%lu) log: %u lines dropped\n",
-                                         static_cast<unsigned long>(millis()), droppedLogs);
-                        if (n > 0 && size_t(n) < sizeof(note) && size_t(n) <= room) {
-                            CDC_TransmitQueue_Enqueue(&TransmitQueue, reinterpret_cast<uint8_t *>(note), n);
-                            droppedLogs = 0;
+            {
+                coffee::Guard lock;
+                if (!CDC_connected())
+                    ++diag.notConnected;
+                else {
+                    // Whole lines only: a line that does not fit is dropped, never cut. At most sizeof(line) bytes
+                    // are copied here, so the time with interrupts masked stays bounded.
+                    size_t room = CDC_TransmitQueue_WriteSize(&TransmitQueue);
+                    if (len + 1 < sizeof(line) && len + 1 <= room) {
+                        line[len] = '\n';
+                        CDC_TransmitQueue_Enqueue(&TransmitQueue, reinterpret_cast<uint8_t *>(line), len + 1);
+                        room -= len + 1;
+                        if (droppedLogs) {
+                            char note[48];
+                            int n = snprintf(note, sizeof(note), "W (%lu) log: %u lines dropped\n",
+                                             static_cast<unsigned long>(millis()), droppedLogs);
+                            if (n > 0 && size_t(n) < sizeof(note) && size_t(n) <= room) {
+                                CDC_TransmitQueue_Enqueue(&TransmitQueue, reinterpret_cast<uint8_t *>(note), n);
+                                droppedLogs = 0;
+                            }
                         }
+                        CDC_continue_transmit();
+                        ++diag.sent;
+                    } else {
+                        ++droppedLogs;
+                        ++diag.noRoom;
                     }
-                    CDC_continue_transmit();
-                    ++diag.sent;
-                } else {
-                    ++droppedLogs;
-                    ++diag.noRoom;
                 }
             }
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
+#if GM_CONTROL_LOG
+        else {
+            const bool otaPaused = Update.isRunning() || coffee::ota::launchPending();
+            coffee::control_log::stepExport(millis(), remoteSink, coffee::bench::diag().boots, otaPaused);
+        }
+#else
+        else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+#endif
     }
 }
 #endif
