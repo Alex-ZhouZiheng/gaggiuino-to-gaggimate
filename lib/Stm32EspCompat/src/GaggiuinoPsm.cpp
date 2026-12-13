@@ -177,6 +177,11 @@ void GaggiuinoPsm::report() {
     {
         coffee::Guard lock;
         snapshot = stats;
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+        reportedBase.fired += snapshot.fired;
+        reportedBase.skipped += snapshot.skipped;
+        reportedBase.busy += snapshot.busy;
+#endif
         stats = {};
         cps = qualifiedCps;
         div = divider;
@@ -196,3 +201,14 @@ void GaggiuinoPsm::report() {
              (unsigned long)snapshot.skipped, (unsigned long)snapshot.busy);
 #endif
 }
+
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+GaggiuinoPsm::TraceCounters GaggiuinoPsm::traceCountersLocked() const {
+    return {reportedBase.fired + stats.fired, reportedBase.skipped + stats.skipped, reportedBase.busy + stats.busy};
+}
+
+GaggiuinoPsm::TraceOutput GaggiuinoPsm::traceOutputLocked() const {
+    const uint8_t d = duty > 100u ? 100u : static_cast<uint8_t>(duty);
+    return {d, qualified, authorized && token == coffee::generation[coffee::Pump]};
+}
+#endif

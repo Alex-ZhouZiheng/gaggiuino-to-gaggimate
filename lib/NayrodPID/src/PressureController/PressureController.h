@@ -25,6 +25,7 @@ class PressureController {
     void setSetpointSlewRate(float rate) { _setpointSlewRate = std::isfinite(rate) && rate > 0.0f ? rate : 0.0f; }
     float getFilteredSetpoint() const { return _filteredSetpoint; }
     float getFilteredSetpointDerivative() const { return _filteredSetpointDerivative; }
+    float getFilteredPressureSensor() const { return _filteredPressureSensor; }
 
     void setFlowLimit(float lim) { /* Flow limit not currently implemented */ };
     void setPressureLimit(float lim) { /* Pressure limit not currently implemented */ };

@@ -19,6 +19,21 @@ class GaggiuinoPsm {
     void poll();
     // Logs and resets the diagnostic counters. Call from a task, at most about once a second.
     void report();
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+    struct TraceCounters {
+        uint32_t fired;
+        uint32_t skipped;
+        uint32_t busy;
+    };
+    struct TraceOutput {
+        uint8_t duty;
+        bool qualified;
+        bool authorized;
+    };
+    // Caller must hold coffee::Guard.
+    TraceCounters traceCountersLocked() const;
+    TraceOutput traceOutputLocked() const;
+#endif
 
   private:
     enum Loss : uint8_t { NoLoss, NoCapture, Overcapture, LateIsr, OffNominal, NoEdges, LateFire };
@@ -38,5 +53,8 @@ class GaggiuinoPsm {
         Loss lastLoss;
     } stats{};
     unsigned qualifiedCps = 0;
+#if GM_PSM_DIAG && GM_CONTROL_LOG
+    TraceCounters reportedBase{};
+#endif
 #endif
 };

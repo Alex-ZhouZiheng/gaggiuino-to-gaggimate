@@ -24,6 +24,12 @@ void gm_log_printf(char level, const char *tag, const char *fmt, ...) __attribut
 #ifndef GM_LOG_LEVEL
 #define GM_LOG_LEVEL 3
 #endif
+#ifndef GM_CONTROL_LOG
+#define GM_CONTROL_LOG 0
+#endif
+#ifndef GM_CONTROL_TIMING
+#define GM_CONTROL_TIMING 0
+#endif
 
 #if GM_LOG_LEVEL > 0 && defined(__cplusplus)
 #include "GaggiuinoLog.h"

@@ -42,11 +42,94 @@ void DimmedPump::setup() {
 
 void DimmedPump::loop() {
     const int64_t now = esp_timer_get_time();
+#if defined(ARDUINO_ARCH_STM32) && (GM_CONTROL_TIMING || (GM_LOG_LEVEL > 0 && GM_CONTROL_LOG))
+    const int64_t prevUpdateUs = _lastUpdateUs;
+#endif
     const float elapsed = _lastUpdateUs ? (now - _lastUpdateUs) / 1000000.0f : pressureControlPeriodS(_controlRate);
     _lastUpdateUs = now;
+#if defined(ARDUINO_ARCH_STM32) && GM_CONTROL_TIMING
+    _timingHist.observe(now, prevUpdateUs, _plannedIntervalUs);
+    if (_timingHist.shouldReport(now)) {
+        const auto s = _timingHist.summary();
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        const uint32_t lost = coffee::control_log::lostTotal();
+#else
+        const uint32_t lost = 0;
+#endif
+        ESP_LOGI("CTRL", "timing n=%lu p50=%lu p99=%lu max=%lu late=%lu lost=%lu",
+                 static_cast<unsigned long>(s.count), static_cast<unsigned long>(s.p50Us),
+                 static_cast<unsigned long>(s.p99Us), static_cast<unsigned long>(s.maxUs),
+                 static_cast<unsigned long>(s.lateCount), static_cast<unsigned long>(lost));
+        _timingHist.reset(now);
+    }
+#endif
+#if defined(ARDUINO_ARCH_STM32) && GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+    struct CycleCapture {
+        coffee::control_log::CounterTracker &tracker;
+        coffee::control_log::ControlRecordV1 rec{};
+        coffee::control_log::CounterSnapshot counters{};
+        GaggiuinoPsm::TraceOutput psmOut{};
+        bool haveCounters = false;
+        bool havePsmOut = false;
+
+        CycleCapture(coffee::control_log::CounterTracker &t, uint32_t seq, int64_t nowUs, int64_t prevUs,
+                     float pressureAvg, float pressureCtrl, float filteredTarget, float targetDerivative)
+            : tracker(t) {
+            rec.timeUs = static_cast<uint32_t>(nowUs);
+            rec.seq = seq;
+            rec.elapsedUs = prevUs ? coffee::control_log::saturateU16(
+                                         nowUs > prevUs ? static_cast<uint64_t>(nowUs - prevUs) : 0u)
+                                   : 0u;
+            rec.pressureAvg = pressureAvg;
+            rec.pressureCtrl = pressureCtrl;
+            rec.filteredTarget = filteredTarget;
+            rec.targetDerivative = targetDerivative;
+            rec.requestedPower = std::numeric_limits<float>::quiet_NaN();
+            rec.reason = static_cast<uint8_t>(coffee::control_log::Reason::Applied);
+        }
+
+        ~CycleCapture() {
+            if (haveCounters) {
+                const auto delta = tracker.update(counters);
+                if (delta.valid) {
+                    rec.fired = delta.fired;
+                    rec.skipped = delta.skipped;
+                    rec.busy = delta.busy;
+                    rec.flags |= coffee::control_log::FLAG_COUNTERS_VALID;
+                    if (delta.saturated)
+                        rec.flags |= coffee::control_log::FLAG_COUNTER_SATURATED;
+                }
+            }
+            if (havePsmOut) {
+                rec.duty = psmOut.duty;
+                if (psmOut.qualified)
+                    rec.flags |= coffee::control_log::FLAG_PSM_QUALIFIED;
+                if (psmOut.authorized)
+                    rec.flags |= coffee::control_log::FLAG_PSM_AUTHORIZED;
+            }
+            coffee::control_log::pushRecord(rec);
+        }
+    } trace(_traceCounters, ++_traceSeq, now, prevUpdateUs, _currentPressure,
+            _pressureController.getFilteredPressureSensor(), _pressureController.getFilteredSetpoint(),
+            _pressureController.getFilteredSetpointDerivative());
+#endif
     const bool fresh = _pressureSensor->consumeAverage();
     if (fresh)
         _currentPressure = _pressureSensor->getAveragedPressure();
+#if defined(ARDUINO_ARCH_STM32) && GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+    if (fresh)
+        trace.rec.flags |= coffee::control_log::FLAG_FRESH;
+    trace.rec.pressureAvg = _currentPressure;
+    {
+        const float st = _pressureSensor->getSampleTime();
+        if (std::isfinite(st) && st >= 0.0f) {
+            const float stUs = st * 1000000.0f;
+            trace.rec.sampleTimeUs =
+                stUs >= 65535.0f ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(stUs + 0.5f);
+            trace.rec.flags |= coffee::control_log::FLAG_SAMPLE_TIME_VALID;
+        }
+    }
+#endif
 #ifdef ARDUINO_ARCH_STM32
     Demand demand;
     bool reset, resetVolume, configure, twoPoint;
@@ -60,11 +143,40 @@ void DimmedPump::loop() {
         configure = coeffPending;
         twoPoint = twoPointCoeff;
         std::copy(coeff, coeff + 4, pendingCoeff);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.mode = static_cast<uint8_t>(demand.mode);
+        trace.rec.targetPressure = demand.pressure;
+        trace.rec.targetFlow = demand.flow;
+        if (_valveStatus)
+            trace.rec.flags |= coffee::control_log::FLAG_VALVE_OPEN;
+        const auto psmCnt = _psm.traceCountersLocked();
+        trace.counters = {psmCnt.fired, psmCnt.skipped, psmCnt.busy};
+        trace.haveCounters = true;
+#endif
         if (coffee::faults || command.token != coffee::generation[coffee::Pump] ||
             (command.mode != ControlMode::POWER && !_pressureSensor->valid())) {
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+            if (coffee::faults)
+                trace.rec.flags |= coffee::control_log::FLAG_FAULT_ACTIVE;
+            if (command.token != coffee::generation[coffee::Pump])
+                trace.rec.flags |= coffee::control_log::FLAG_TOKEN_MISMATCH;
+            trace.rec.reason = static_cast<uint8_t>(
+                coffee::faults ? coffee::control_log::Reason::Fault
+                               : (command.token != coffee::generation[coffee::Pump]
+                                      ? coffee::control_log::Reason::StaleToken
+                                      : coffee::control_log::Reason::InvalidPressure));
+#endif
             commandPump(ControlMode::POWER, 0, 0, 0);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+            trace.psmOut = _psm.traceOutputLocked();
+            trace.havePsmOut = true;
+#endif
             return;
         }
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        if (command.mode != ControlMode::POWER)
+            trace.rec.flags |= coffee::control_log::FLAG_PRESSURE_VALID;
+#endif
         resetController = tareRequested = coeffPending = false;
         modelValve = _valveStatus;
     }
@@ -73,34 +185,86 @@ void DimmedPump::loop() {
     if (resetVolume) {
         _pressureController.tare();
         _pumpedWater = 0;
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.flags |= coffee::control_log::FLAG_TARE;
+#endif
     }
     if (reset || resetVolume) {
         _pressureController.reset();
         _controllerPower = 0;
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.flags |= coffee::control_log::FLAG_RESET;
+#endif
     }
     if (configure) {
         if (twoPoint)
             _pressureController.setPumpFlowCoeff(pendingCoeff[0], pendingCoeff[1]);
         else
             _pressureController.setPumpFlowPolyCoeffs(pendingCoeff[0], pendingCoeff[1], pendingCoeff[2], pendingCoeff[3]);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.flags |= coffee::control_log::FLAG_CONFIG_CHANGED;
+#endif
     }
     if (demand.mode == ControlMode::POWER)
         _controllerPower = demand.power;
     _pressureController.update(static_cast<PressureController::ControlMode>(demand.mode), fresh, _pressureSensor->getSampleTime(),
                                elapsed);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+    trace.rec.flags |= coffee::control_log::FLAG_UPDATED;
+    trace.rec.pressureCtrl = _pressureController.getFilteredPressureSensor();
+    trace.rec.filteredTarget = _pressureController.getFilteredSetpoint();
+    trace.rec.targetDerivative = _pressureController.getFilteredSetpointDerivative();
+    trace.rec.requestedPower = demand.mode == ControlMode::POWER ? demand.power : _controllerPower;
+#endif
     coffee::Guard lock;
-    if (coffee::faults || demand.token != coffee::generation[coffee::Pump])
+    if (coffee::faults || demand.token != coffee::generation[coffee::Pump]) {
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        if (coffee::faults)
+            trace.rec.flags |= coffee::control_log::FLAG_FAULT_ACTIVE;
+        if (demand.token != coffee::generation[coffee::Pump])
+            trace.rec.flags |= coffee::control_log::FLAG_TOKEN_MISMATCH;
+        trace.rec.reason = static_cast<uint8_t>(coffee::faults ? coffee::control_log::Reason::Fault
+                                                               : coffee::control_log::Reason::StaleToken);
+        trace.psmOut = _psm.traceOutputLocked();
+        trace.havePsmOut = true;
+#endif
         return;
+    }
     if (demand.mode != ControlMode::POWER && !_pressureSensor->valid()) {
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.flags &= ~coffee::control_log::FLAG_PRESSURE_VALID;
+        trace.rec.reason = static_cast<uint8_t>(coffee::control_log::Reason::InvalidPressure);
+#endif
         commandPump(ControlMode::POWER, 0, 0, 0);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.psmOut = _psm.traceOutputLocked();
+        trace.havePsmOut = true;
+#endif
         return;
     }
     float power = demand.mode == ControlMode::POWER ? demand.power : _controllerPower;
     if (!std::isfinite(power) || power < 0 || power > 100) {
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.rec.reason = static_cast<uint8_t>(coffee::control_log::Reason::InvalidPower);
+#endif
         commandPump(ControlMode::POWER, 0, 0, 0);
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+        trace.psmOut = _psm.traceOutputLocked();
+        trace.havePsmOut = true;
+#endif
         return;
     }
     _psm.set(static_cast<unsigned>(power));
+#if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
+    trace.psmOut = _psm.traceOutputLocked();
+    trace.havePsmOut = true;
+    if (trace.psmOut.authorized) {
+        trace.rec.flags |= coffee::control_log::FLAG_COMMITTED;
+        trace.rec.reason = static_cast<uint8_t>(coffee::control_log::Reason::Applied);
+    } else {
+        trace.rec.reason = static_cast<uint8_t>(coffee::control_log::Reason::PsmRejected);
+    }
+#endif
     _power = power;
     _currentFlow = _pressureController.getPumpFlowRate();
     _pumpedWater += _currentFlow * elapsed;
@@ -217,6 +381,9 @@ void DimmedPump::loopTask(void *arg) {
 #if defined(ARDUINO_ARCH_STM32) && GM_PSM_DIAG
     TickType_t lastReport = lastWake;
 #endif
+#if defined(ARDUINO_ARCH_STM32) && GM_CONTROL_TIMING
+    pump->_plannedIntervalUs = static_cast<uint32_t>(pressureControlIntervalMs(pump->_controlRate, intervalIndex)) * 1000u;
+#endif
     while (true) {
         pump->loop();
 #ifdef ARDUINO_ARCH_STM32
@@ -228,7 +395,11 @@ void DimmedPump::loopTask(void *arg) {
         }
 #endif
 #endif
-        xTaskDelayUntil(&lastWake, pdMS_TO_TICKS(pressureControlIntervalMs(pump->_controlRate, intervalIndex)));
+        const uint8_t delayMs = pressureControlIntervalMs(pump->_controlRate, intervalIndex);
+#if defined(ARDUINO_ARCH_STM32) && GM_CONTROL_TIMING
+        pump->_plannedIntervalUs = static_cast<uint32_t>(delayMs) * 1000u;
+#endif
+        xTaskDelayUntil(&lastWake, pdMS_TO_TICKS(delayMs));
         intervalIndex = (intervalIndex + 1) % 3;
     }
 }
