@@ -139,6 +139,7 @@ embeds an empty placeholder.
 
 ## Documentation
 
+- [Control roadmap (中文)](ROADMAP.md) covers pressure profiling fixes, logging and replay, and calibration.
 - [docs/gaggiuino-conversion.md](docs/gaggiuino-conversion.md): flashing both boards.
 - [docs/gaggiuino-after-flashing.md](docs/gaggiuino-after-flashing.md): the self-test, updates, going back to
   Gaggiuino, what has been tested.
