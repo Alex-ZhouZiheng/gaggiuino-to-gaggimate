@@ -1,4 +1,7 @@
 #include "DimmedPump.h"
+#ifdef ARDUINO_ARCH_STM32
+#include "GaggiuinoPumpPolicy.h"
+#endif
 
 #include <ExtensionIOXL9555.hpp>
 #include <GaggiMateController.h>
@@ -15,7 +18,9 @@ DimmedPump::DimmedPump(uint8_t ssr_pin, uint8_t sense_pin, PressureSensor *press
 #else
                           &_valveStatus) {
 #endif
-#ifndef ARDUINO_ARCH_STM32
+#ifdef ARDUINO_ARCH_STM32
+    _pressureController.setSetpointSlewRate(PressureController::kDefaultMaxPressureRate);
+#else
     _psm.set(0);
 #endif
 }
@@ -63,6 +68,8 @@ void DimmedPump::loop() {
         resetController = tareRequested = coeffPending = false;
         modelValve = _valveStatus;
     }
+    _ctrlPressure = demand.pressure;
+    _ctrlFlow = demand.flow;
     if (resetVolume) {
         _pressureController.tare();
         _pumpedWater = 0;
@@ -77,8 +84,6 @@ void DimmedPump::loop() {
         else
             _pressureController.setPumpFlowPolyCoeffs(pendingCoeff[0], pendingCoeff[1], pendingCoeff[2], pendingCoeff[3]);
     }
-    _ctrlPressure = demand.pressure;
-    _ctrlFlow = demand.flow;
     if (demand.mode == ControlMode::POWER)
         _controllerPower = demand.power;
     _pressureController.update(static_cast<PressureController::ControlMode>(demand.mode), fresh, _pressureSensor->getSampleTime(),
@@ -127,12 +132,20 @@ void DimmedPump::commandPump(ControlMode mode, float power, float pressure, floa
         resetController = true;
         return;
     }
-    bool changedMode = command.mode != mode || invalidated;
-    if (changedMode || command.pressure != pressure || command.flow != flow) {
+    // Intentional narrowing of the original safety plan's "clear on setpoint change" rule:
+    // a valid same-mode refresh keeps the last committed duty and the in-progress PSM cycle.
+    // Safety intent still holds because every command advances the pump generation (so an older
+    // calculation cannot commit), while mode changes, revoked demands, explicit stops, and
+    // low-pressure cutoffs still clear pulse state synchronously.
+    const bool changedMode = command.mode != mode;
+    const bool pressureOff = pumpPressureOff(mode == ControlMode::PRESSURE, mode == ControlMode::FLOW, pressure,
+                                             PressureController::kPressureOffThreshold);
+    const PumpRefreshAction action = pumpRefreshAction(changedMode, invalidated, pressureOff);
+    if (action.clearOutput) {
         _psm.set(0);
         _power = 0;
     }
-    if (changedMode)
+    if (action.resetController)
         resetController = true;
     command = {mode, power, pressure, flow, token};
     if (mode == ControlMode::POWER) {

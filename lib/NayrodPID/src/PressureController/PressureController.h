@@ -17,9 +17,14 @@ class PressureController {
 
   public:
     enum class ControlMode { POWER, PRESSURE, FLOW };
+    static constexpr float kDefaultMaxPressureRate = 9.0f;
+    static constexpr float kPressureOffThreshold = 0.2f;
     PressureController(float dt, float *_rawPressureSetpoint, float *_rawFlowSetpoint, float *sensorOutput,
                        float *controllerOutput, int *valveStatus);
     void initSetpointFilter(float val = 0.0f);
+    void setSetpointSlewRate(float rate) { _setpointSlewRate = std::isfinite(rate) && rate > 0.0f ? rate : 0.0f; }
+    float getFilteredSetpoint() const { return _filteredSetpoint; }
+    float getFilteredSetpointDerivative() const { return _filteredSetpointDerivative; }
 
     void setFlowLimit(float lim) { /* Flow limit not currently implemented */ };
     void setPressureLimit(float lim) { /* Pressure limit not currently implemented */ };
@@ -45,6 +50,7 @@ class PressureController {
     void virtualScale();
     void filterSensor(float sampleTime);
     bool _pressureInitialized = false;
+    void seedSetpointFilter(float pressure);
     void filterSetpoint(float rawSetpoint);
     float pumpFlowModel(float alpha = 100.0f) const;
     float getAvailableFlow() const;
@@ -76,7 +82,8 @@ class PressureController {
     const float _systemCompliance = 1.4f;                            // System compliance (ml/bar)
     float _puckResistance = 1e7f;                                    // Initial estimate of puck resistance
     const float _maxPressure = 15.0f;                                // Maximum pressure (bar)
-    const float _maxPressureRate = 9.0f;                             // Maximum pressure rate (bar/s)
+    const float _maxPressureRate = kDefaultMaxPressureRate;          // Maximum pressure rate (bar/s)
+    float _setpointSlewRate = 0.0f;                                  // Maximum filtered setpoint slew rate (bar/s), 0 = off
     float _pumpFlowCoefficients[4] = {0.0f, 0.0f, -0.5854f, 10.79f}; // Full-drive flow polynomial (Q_geo - slip)
     float _pumpSlipCoefficients[4] = {0.0f, 0.0f, 0.0f, 0.0f};       // Vane-pump slip polynomial (gear pump only)
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "GaggiuinoPsmState.h"
 #include "GaggiuinoSafety.h"
 
 // Zero-cross and gate diagnostics exist only in builds that log (controller-gaggiuino-dev).
@@ -26,8 +27,9 @@ class GaggiuinoPsm {
     static GaggiuinoPsm *instance;
     static void interrupt();
     uint32_t previous = 0, period = 0, qualifiedEdges = 0, token = 0;
-    unsigned duty = 0, residue = 0, divider = 1, phase = 0;
-    bool previousValid = false, measuring = true, qualified = false, authorized = false, fire = false;
+    unsigned duty = 0, divider = 1;
+    GaggiuinoPsmState state{};
+    bool previousValid = false, measuring = true, qualified = false, authorized = false;
 #if GM_PSM_DIAG
     // Written by the zero-cross ISR, read and reset by report() under coffee::Guard.
     struct Stats {
