@@ -1,5 +1,6 @@
 #include "Sunton8048Panel.h"
 
+#include "SuntonScanout.h"
 #include <Wire.h>
 #include <esp_log.h>
 
@@ -11,16 +12,16 @@ static constexpr uint8_t BL_PWM_RESOLUTION = 8;
 static constexpr uint8_t BRIGHTNESS_MAX = 16;
 
 Sunton8048Panel::~Sunton8048Panel() {
-    if (_panelDrv) {
-        esp_lcd_panel_del(_panelDrv);
-        _panelDrv = nullptr;
+    if (_started) {
+        sunton_stop();
+        _started = false;
     }
     delete _touchDrv;
     _touchDrv = nullptr;
 }
 
 bool Sunton8048Panel::begin() {
-    if (_panelDrv)
+    if (_started)
         return true;
 
     // Keep the backlight dark until the first frame is pushed by LVGL.
@@ -40,66 +41,14 @@ bool Sunton8048Panel::begin() {
 }
 
 bool Sunton8048Panel::initPanel() {
-    esp_lcd_rgb_panel_config_t panel_config = {
-        .clk_src = LCD_CLK_SRC_PLL160M,
-        .timings =
-            {
-                .pclk_hz = SUNTON8048_PCLK_HZ,
-                .h_res = sunton8048::WIDTH,
-                .v_res = sunton8048::HEIGHT,
-                .hsync_pulse_width = 4,
-                .hsync_back_porch = 8,
-                .hsync_front_porch = 8,
-                .vsync_pulse_width = 4,
-                .vsync_back_porch = 8,
-                .vsync_front_porch = 8,
-                .flags =
-                    {
-                        .pclk_active_neg = 1,
-                    },
-            },
-        .data_width = 16,
-        .psram_trans_align = 64,
-        .hsync_gpio_num = sunton8048::PIN_HSYNC,
-        .vsync_gpio_num = sunton8048::PIN_VSYNC,
-        .de_gpio_num = sunton8048::PIN_DE,
-        .pclk_gpio_num = sunton8048::PIN_PCLK,
-        .data_gpio_nums =
-            {
-                sunton8048::PIN_DATA[0],
-                sunton8048::PIN_DATA[1],
-                sunton8048::PIN_DATA[2],
-                sunton8048::PIN_DATA[3],
-                sunton8048::PIN_DATA[4],
-                sunton8048::PIN_DATA[5],
-                sunton8048::PIN_DATA[6],
-                sunton8048::PIN_DATA[7],
-                sunton8048::PIN_DATA[8],
-                sunton8048::PIN_DATA[9],
-                sunton8048::PIN_DATA[10],
-                sunton8048::PIN_DATA[11],
-                sunton8048::PIN_DATA[12],
-                sunton8048::PIN_DATA[13],
-                sunton8048::PIN_DATA[14],
-                sunton8048::PIN_DATA[15],
-            },
-        .disp_gpio_num = GPIO_NUM_NC,
-        .on_frame_trans_done = NULL,
-        .user_ctx = NULL,
-        .flags =
-            {
-                .fb_in_psram = 1,
-            },
-    };
-
-    esp_err_t err = esp_lcd_new_rgb_panel(&panel_config, &_panelDrv);
+    const auto panel_config = sunton8048::rgbConfig();
+    esp_err_t err = sunton_start(&panel_config);
     if (err != ESP_OK) {
-        ESP_LOGE(LOG_TAG, "esp_lcd_new_rgb_panel failed: %s", esp_err_to_name(err));
-        _panelDrv = nullptr;
+        ESP_LOGE(LOG_TAG, "sunton_start failed: %s", esp_err_to_name(err));
+        _started = false;
         return false;
     }
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(_panelDrv));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(_panelDrv));
+    _started = true;
     ESP_LOGI(LOG_TAG, "RGB panel %ux%u @ %u Hz", sunton8048::WIDTH, sunton8048::HEIGHT, (unsigned)SUNTON8048_PCLK_HZ);
     return true;
 }
@@ -160,6 +109,6 @@ uint8_t Sunton8048Panel::getPoint(int16_t *x_array, int16_t *y_array, uint8_t ge
 }
 
 void Sunton8048Panel::pushColors(uint16_t x, uint16_t y, uint16_t x_end, uint16_t y_end, uint16_t *data) {
-    assert(_panelDrv);
-    esp_lcd_panel_draw_bitmap(_panelDrv, x, y, x_end, y_end, data);
+    assert(_started);
+    sunton_present(data);
 }

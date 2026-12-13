@@ -8,6 +8,9 @@
  *
  */
 #include "LV_Helper.h"
+#ifdef SUNTON_8048S043C
+#include "../Sunton8048/SuntonScanout.h"
+#endif
 
 #if LV_VERSION_CHECK(9, 0, 0)
 #error "Currently not supported 9.x"
@@ -21,6 +24,12 @@ static lv_color_t *buf1 = NULL;
 
 /* Display flushing */
 static void disp_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *color_p) {
+#ifdef SUNTON_8048S043C
+    if (!lv_disp_flush_is_last(disp_drv)) {
+        lv_disp_flush_ready(disp_drv);
+        return;
+    }
+#endif
     static_cast<Display *>(disp_drv->user_data)
         ->pushColors(area->x1, area->y1, area->x2 + 1, area->y2 + 1, reinterpret_cast<uint16_t *>(color_p));
     lv_disp_flush_ready(disp_drv);
@@ -68,6 +77,11 @@ void beginLvglHelper(Display &board, bool debug) {
     }
 #endif
 
+#ifdef SUNTON_8048S043C
+    static_assert(sizeof(lv_color_t) == 2, "Sunton scanout needs RGB565");
+    buf = static_cast<lv_color_t *>(sunton_buffer(0));
+    buf1 = static_cast<lv_color_t *>(sunton_buffer(1));
+#else
     size_t lv_buffer_size = board.width() * board.height() * sizeof(lv_color_t);
     buf = static_cast<lv_color_t *>(ps_malloc(lv_buffer_size));
     assert(buf);
@@ -77,6 +91,7 @@ void beginLvglHelper(Display &board, bool debug) {
         assert(buf1);
     }
 
+#endif
     lv_disp_draw_buf_init(&draw_buf, buf, buf1, board.width() * board.height());
 
     /*Initialize the display*/

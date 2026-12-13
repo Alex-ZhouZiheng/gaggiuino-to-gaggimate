@@ -10,17 +10,10 @@
 #error "Please turn on PSRAM to OPI !"
 #endif
 
-#include <esp_lcd_panel_ops.h>
-#include <esp_lcd_panel_rgb.h>
-
 #include <display/drivers/common/Display.h>
 #include <display/drivers/common/ext.h>
 
-// Pixel clock. Without IDF 5 bounce buffers a lower clock is the main lever
-// against PSRAM-starvation drift while WiFi is busy; raise toward 16 MHz if stable.
-#ifndef SUNTON8048_PCLK_HZ
-#define SUNTON8048_PCLK_HZ (14 * 1000 * 1000)
-#endif
+#include "SuntonRGB.h"
 
 // Log touch coordinates (raw GT911 and scaled) at most every 200 ms while pressed.
 #ifndef SUNTON8048_TOUCH_DEBUG
@@ -28,18 +21,6 @@
 #endif
 
 namespace sunton8048 {
-constexpr uint16_t WIDTH = 800;
-constexpr uint16_t HEIGHT = 480;
-
-constexpr int PIN_DE = 40;
-constexpr int PIN_VSYNC = 41;
-constexpr int PIN_HSYNC = 39;
-constexpr int PIN_PCLK = 42;
-// esp_lcd RGB565 bus order: DATA0..4 = B0..B4, DATA5..10 = G0..G5, DATA11..15 = R0..R4
-constexpr int PIN_DATA[16] = {8, 3, 46, 9, 1, 5, 6, 7, 15, 16, 4, 45, 48, 47, 21, 14};
-
-constexpr int PIN_BACKLIGHT = 2;
-
 // GT911 shares the USB D-/D+ pads; USB-CDC must stay off on this board.
 constexpr int PIN_TOUCH_SDA = 19;
 constexpr int PIN_TOUCH_SCL = 20;
@@ -67,13 +48,13 @@ class Sunton8048Panel : public Display {
     uint16_t height() override { return sunton8048::HEIGHT; }
     uint8_t getPoint(int16_t *x_array, int16_t *y_array, uint8_t get_point = 1) override;
     void pushColors(uint16_t x, uint16_t y, uint16_t x_end, uint16_t y_end, uint16_t *data) override;
-    bool supportsDirectMode() override { return false; }
+    bool supportsDirectMode() override { return true; }
 
   private:
     bool initPanel();
     bool initTouch();
 
-    esp_lcd_panel_handle_t _panelDrv = nullptr;
+    bool _started = false;
     TouchDrvGT911 *_touchDrv = nullptr;
     // Resolution the GT911's stored config reports; points are scaled from it
     // to the panel. Seen as 480x272 on a real 8048S043C.
