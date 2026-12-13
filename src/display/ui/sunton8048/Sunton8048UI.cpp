@@ -1,6 +1,7 @@
 #include "Sunton8048UI.h"
 
 #include <WiFi.h>
+#include <Preferences.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -36,7 +37,24 @@ Sunton8048UI::Sunton8048UI(Controller *controller, Driver *driver, PluginManager
     xTaskCreatePinnedToCore(loopTask, "UI8048::loop", configMINIMAL_STACK_SIZE * 6, this, 1, &taskHandle, 1);
 }
 
+void Sunton8048UI::toggleWeightPlot() {
+    plotWeight = !plotWeight;
+    weightPlotBtn.variant = plotWeight ? ui8048::PillVariant::Copper : ui8048::PillVariant::Outline;
+    ui8048::applyPillStyle(weightPlotBtn, pal);
+    ui8048::setTextIfChanged(weightPlotBtn.label, plotWeight ? "Plot g: On" : "Plot g: Off");
+    Preferences prefs;
+    if (prefs.begin("ui8048", false)) {
+        prefs.putBool("plotWeight", plotWeight);
+        prefs.end();
+    }
+}
+
 void Sunton8048UI::setupPanel() {
+    Preferences prefs;
+    if (prefs.begin("ui8048", true)) {
+        plotWeight = prefs.getBool("plotWeight", false);
+        prefs.end();
+    }
     pal = ui8048::paletteForTheme(controller->getSettings().getThemeMode());
     currentThemeMode = controller->getSettings().getThemeMode();
 
@@ -212,6 +230,11 @@ void Sunton8048UI::init() {
             activeWeight = w;
             rerender = true;
         }
+    });
+
+    pluginManager->on("controller:volumetric-measurement:scale-flow:change", [this](Event const &event) {
+        scaleFlow = event.getFloat("value");
+        scaleFlowAt = millis();
     });
 
     xTaskCreatePinnedToCore(profileLoopTask, "UI8048::prof", configMINIMAL_STACK_SIZE * 6, this, 1, &profileTaskHandle, 0);
@@ -813,6 +836,8 @@ void Sunton8048UI::updateShotChart() {
         statusShotChart.reset(12.0f);
         shotPhaseIndex = bp->phaseIndex;
         lastShotSample = 0;
+        weightSampleAt = 0;
+        scaleFlowAt = 0;
     }
     if (bp->phaseIndex != shotPhaseIndex) {
         shotPhaseIndex = bp->phaseIndex;
@@ -823,8 +848,34 @@ void Sunton8048UI::updateShotChart() {
         return;
     const bool behind = lastShotSample == 0 || now - lastShotSample >= 2 * ui8048::SHOT_SAMPLE_INTERVAL_MS;
     lastShotSample = behind ? now : lastShotSample + ui8048::SHOT_SAMPLE_INTERVAL_MS;
+    const auto source = controller->getEffectiveScaleSource();
+    float weight = NAN;
+    float outFlow = NAN;
+    const float grams = static_cast<float>(bp->currentVolume);
+    if (controller->isScaleSourceHealthy(source) && std::isfinite(grams)) {
+        weight = std::max(0.0f, grams);
+        const unsigned long dt = now - weightSampleAt;
+        const float delta = weight - previousWeight;
+        if (weightSampleAt && dt > 0 && dt < 1000 && fabsf(delta) <= 5.0f) {
+            filteredFlow += 0.25f * (delta * 1000.0f / dt - filteredFlow);
+            outFlow = std::max(0.0f, filteredFlow);
+        } else {
+            filteredFlow = 0.0f;
+        }
+        previousWeight = weight;
+        weightSampleAt = now;
+        const unsigned long reportedAt = scaleFlowAt.load();
+        const float reported = scaleFlow.load();
+        if (source == VolumetricMeasurementSource::BLUETOOTH && reportedAt && now - reportedAt < 1000 &&
+            std::isfinite(reported))
+            outFlow = std::max(0.0f, reported);
+    } else {
+        weightSampleAt = 0;
+        scaleFlowAt = 0;
+    }
     statusShotChart.pushSample(controller->getCurrentPressure(), controller->getTargetPressure(),
-                               controller->getCurrentPumpFlow());
+                               controller->getCurrentPumpFlow(), controller->getCurrentTemp(),
+                               controller->getTargetTemp(), outFlow, plotWeight ? weight : NAN);
 }
 
 void Sunton8048UI::updateAccessQrCode(lv_obj_t *qrcode, lv_obj_t *captionLabel) {

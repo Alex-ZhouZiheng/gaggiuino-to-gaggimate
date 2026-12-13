@@ -188,6 +188,14 @@ class Sunton8048UI {
     // Shot chart tracking
     unsigned long lastShotSample = 0;
     unsigned long shotChartStarted = 0;
+    bool plotWeight = false;
+    void toggleWeightPlot();
+    ui8048::PillButton weightPlotBtn;
+    std::atomic<float> scaleFlow{0.0f};
+    std::atomic<unsigned long> scaleFlowAt{0};
+    unsigned long weightSampleAt = 0;
+    float previousWeight = 0.0f;
+    float filteredFlow = 0.0f;
     size_t shotPhaseIndex = 0;
 
     // Favorited profiles cache (profileTask -> UI task)

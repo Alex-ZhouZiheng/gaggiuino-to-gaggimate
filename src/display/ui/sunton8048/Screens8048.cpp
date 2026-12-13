@@ -432,6 +432,14 @@ void Sunton8048UI::buildBrewPage(lv_obj_t *parent) {
     brewScaleMode = ui8048::makeLabel(scaleLeft, "", &font_sg_12, pal.fg3);
 
     lv_obj_t *scaleRight = ui8048::makeFlexRow(brewScaleRow, LV_SIZE_CONTENT, 30, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, 8);
+    weightPlotBtn = ui8048::makePillButton(scaleRight, 88, 28, nullptr, plotWeight ? "Plot g: On" : "Plot g: Off",
+                                           &font_sg_12, plotWeight ? ui8048::PillVariant::Copper
+                                                                   : ui8048::PillVariant::Outline, pal);
+    lv_obj_set_ext_click_area(weightPlotBtn.btn, 4);
+    lv_obj_add_event_cb(
+        weightPlotBtn.btn,
+        [](lv_event_t *e) { static_cast<Sunton8048UI *>(lv_event_get_user_data(e))->toggleWeightPlot(); },
+        LV_EVENT_CLICKED, this);
     brewSetDoseBtn = ui8048::makePillButton(scaleRight, 86, 28, nullptr, "Set Dose", &font_sg_12, ui8048::PillVariant::Outline, pal);
     lv_obj_set_ext_click_area(brewSetDoseBtn.btn, 6);
     lv_obj_add_event_cb(
@@ -1486,6 +1494,7 @@ void Sunton8048UI::applyThemeToWidgets() {
     ui8048::styleCircleStepper(brewTargetDec, pal);
     ui8048::styleCircleStepper(brewTargetInc, pal);
     ui8048::applyPillStyle(brewSetDoseBtn, pal);
+    ui8048::applyPillStyle(weightPlotBtn, pal);
     ui8048::applyPillStyle(brewTareBtn, pal);
     ui8048::applyPillStyle(brewSaveBtn, pal);
     ui8048::applyPillStyle(brewSaveNewBtn, pal);

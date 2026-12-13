@@ -43,7 +43,11 @@ class ShotChart8048 {
         SER_TARGET_PRESSURE = 0,
         SER_FLOW = 1,
         SER_PRESSURE = 2,
-        SER_COUNT = 3,
+        SER_TEMP,
+        SER_TARGET_TEMP,
+        SER_WEIGHT_FLOW,
+        SER_WEIGHT,
+        SER_COUNT,
     };
 
     void create(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, const Palette &palette);
@@ -51,7 +55,8 @@ class ShotChart8048 {
 
     void reset(float initialRange = 12.0f);
     void markPhase(const char *phaseName);
-    void pushSample(float pressure, float targetPressure, float flow);
+    void pushSample(float pressure, float targetPressure, float flow, float temp, float targetTemp,
+                    float weightFlow, float weight);
     void finishAndZoomOut();
     void render();
 
@@ -70,6 +75,7 @@ class ShotChart8048 {
 
     static void bgDrawCb(lv_event_t *e);
     static void partDrawCb(lv_event_t *e);
+    static void labelsCb(lv_event_t *e);
     static void zoomAnimCb(void *var, int32_t value);
 
     lv_obj_t *chart = nullptr;

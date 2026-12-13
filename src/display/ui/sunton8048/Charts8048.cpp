@@ -355,16 +355,16 @@ void ShotChart8048::create(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, const P
     styleBaseChart(chart, SHOT_CHART_POINTS);
     lv_obj_set_size(chart, w, h);
 
-    series[SER_TARGET_PRESSURE] = lv_chart_add_series(chart, lv_color_hex(pal.copper), LV_CHART_AXIS_PRIMARY_Y);
-    series[SER_FLOW] = lv_chart_add_series(chart, lv_color_hex(pal.flow), LV_CHART_AXIS_PRIMARY_Y);
-    series[SER_PRESSURE] = lv_chart_add_series(chart, lv_color_hex(pal.copper), LV_CHART_AXIS_PRIMARY_Y);
-
+    lv_obj_set_style_pad_right(chart, 88, LV_PART_MAIN);
     for (int s = 0; s < SER_COUNT; s++) {
+        series[s] = lv_chart_add_series(chart, lv_color_hex(pal.fg), LV_CHART_AXIS_PRIMARY_Y);
         for (int j = 0; j < SHOT_CHART_POINTS; j++)
             points[s][j] = LV_CHART_POINT_NONE;
         lv_chart_set_ext_y_array(chart, series[s], points[s]);
     }
 
+    applyTheme(palette);
+    lv_obj_add_event_cb(chart, labelsCb, LV_EVENT_DRAW_MAIN_END, this);
     lv_obj_add_event_cb(chart, bgDrawCb, LV_EVENT_DRAW_MAIN_BEGIN, this);
     lv_obj_add_event_cb(chart, partDrawCb, LV_EVENT_DRAW_PART_BEGIN, this);
     lv_obj_add_event_cb(chart, partDrawCb, LV_EVENT_DRAW_PART_END, this);
@@ -381,9 +381,9 @@ void ShotChart8048::applyTheme(const Palette &palette) {
     pal = palette;
     if (chart == nullptr)
         return;
-    lv_chart_set_series_color(chart, series[SER_TARGET_PRESSURE], lv_color_hex(pal.copper));
-    lv_chart_set_series_color(chart, series[SER_FLOW], lv_color_hex(pal.flow));
-    lv_chart_set_series_color(chart, series[SER_PRESSURE], lv_color_hex(pal.copper));
+    const uint32_t colors[SER_COUNT] = {pal.copper, pal.flow, pal.copper, pal.temp, pal.fg2, pal.press, pal.fg2};
+    for (int s = 0; s < SER_COUNT; s++)
+        lv_chart_set_series_color(chart, series[s], lv_color_hex(colors[s]));
     lv_chart_refresh(chart);
 }
 
@@ -406,10 +406,10 @@ void ShotChart8048::markPhase(const char *phaseName) {
     snprintf(pendingPhaseName, sizeof(pendingPhaseName), "%s", phaseName ? phaseName : "");
 }
 
-void ShotChart8048::pushSample(float pressure, float targetPressure, float flow) {
+void ShotChart8048::pushSample(float pressure, float targetPressure, float flow, float temp, float targetTemp,
+                               float weightFlow, float weight) {
     if (history == nullptr)
         return;
-    yRange = growRange(yRange, LV_MAX(LV_MAX(pressure, flow), targetPressure), 3.0f);
     maxPressure = LV_MAX(maxPressure, pressure);
     flowSum += flow;
     flowSamples++;
@@ -422,6 +422,14 @@ void ShotChart8048::pushSample(float pressure, float targetPressure, float flow)
     dst.values[SER_TARGET_PRESSURE] = targetPressure > 0.0f ? targetPressure : NAN;
     dst.values[SER_FLOW] = flow;
     dst.values[SER_PRESSURE] = pressure;
+    dst.values[SER_TEMP] = temp / 10.0f;
+    dst.values[SER_TARGET_TEMP] = targetTemp / 10.0f;
+    dst.values[SER_WEIGHT_FLOW] = weightFlow;
+    dst.values[SER_WEIGHT] = weight / 10.0f;
+    for (int s = 0; s < SER_COUNT; s++) {
+        if (std::isfinite(dst.values[s]))
+            yRange = growRange(yRange, dst.values[s], 3.0f);
+    }
     dst.phaseStart = pendingPhase;
     snprintf(dst.phaseName, sizeof(dst.phaseName), "%s", pendingPhase ? pendingPhaseName : "");
     pendingPhase = false;
@@ -471,8 +479,12 @@ void ShotChart8048::render() {
             continue;
         }
         const int pick = j == count - 1 ? total - 1 : static_cast<int>(lroundf(windowStart + j * step));
+        bool skippedGap[SER_COUNT] = {};
         for (int k = prev < 0 ? pick : prev + 1; k <= pick; k++) {
             const Sample &sk = history[(historyStart + k) % SHOT_HISTORY_POINTS];
+            // Preserve dropouts even when zooming out skips the missing sample.
+            for (int s = 0; k < pick && s < SER_COUNT; s++)
+                skippedGap[s] |= !std::isfinite(sk.values[s]);
             if (sk.phaseStart) {
                 phaseMarks[j] = true;
                 snprintf(visiblePhaseNames[j], sizeof(visiblePhaseNames[0]), "%s", sk.phaseName);
@@ -481,7 +493,8 @@ void ShotChart8048::render() {
         prev = pick;
         const Sample &sm = history[(historyStart + pick) % SHOT_HISTORY_POINTS];
         for (int s = 0; s < SER_COUNT; s++) {
-            points[s][j] = std::isnan(sm.values[s]) ? LV_CHART_POINT_NONE : scaleY(sm.values[s], yRange);
+            const bool missing = skippedGap[s] || !std::isfinite(sm.values[s]);
+            points[s][j] = missing ? LV_CHART_POINT_NONE : scaleY(sm.values[s], yRange);
         }
     }
     pointCount = static_cast<uint16_t>(count);
@@ -515,6 +528,51 @@ void ShotChart8048::bgDrawCb(lv_event_t *e) {
     }
 }
 
+void ShotChart8048::labelsCb(lv_event_t *e) {
+    auto *self = static_cast<ShotChart8048 *>(lv_event_get_user_data(e));
+    if (self->pointCount < 2)
+        return;
+    static const char *names[SER_COUNT] = {"Goal bar", "In ml/s", "Pressure", "Temp /10", "Goal °C /10",
+                                           "Out g/s", "Weight /10"};
+    lv_area_t area;
+    lv_obj_get_content_coords(self->chart, &area);
+    const int last = self->pointCount - 1;
+    const int x = area.x1 + last * lv_area_get_width(&area) / (SHOT_CHART_POINTS - 1) + 8;
+    struct Label {
+        int y;
+        int series;
+    } labels[SER_COUNT];
+    int count = 0;
+    for (int s = 0; s < SER_COUNT; s++) {
+        const auto value = self->points[s][last];
+        if (value == LV_CHART_POINT_NONE)
+            continue;
+        const int y = area.y2 - value * lv_area_get_height(&area) / CHART_SCALE;
+        int pos = count++;
+        while (pos && labels[pos - 1].y > y) {
+            labels[pos] = labels[pos - 1];
+            pos--;
+        }
+        labels[pos] = {y, s};
+    }
+
+    lv_draw_label_dsc_t text;
+    lv_draw_label_dsc_init(&text);
+    text.font = &font_sg_12;
+    constexpr int spacing = 17;
+    int top = area.y1;
+    for (int i = 0; i < count; i++) {
+        const int s = labels[i].series;
+        const int bottom = area.y2 - (count - i - 1) * spacing;
+        const int y = LV_CLAMP(top, labels[i].y, bottom);
+        top = y + spacing;
+        text.color = self->series[s]->color;
+        lv_area_t box;
+        lv_area_set(&box, x, y - 8, x + 78, y + 8);
+        lv_draw_label(lv_event_get_draw_ctx(e), &text, &box, names[s], nullptr);
+    }
+}
+
 void ShotChart8048::partDrawCb(lv_event_t *e) {
     auto *dsc = lv_event_get_draw_part_dsc(e);
     auto *self = static_cast<ShotChart8048 *>(lv_event_get_user_data(e));
@@ -533,18 +591,20 @@ void ShotChart8048::partDrawCb(lv_event_t *e) {
         return;
 
     if (lv_event_get_code(e) == LV_EVENT_DRAW_PART_BEGIN) {
-        if (idx == SER_TARGET_PRESSURE) {
-            dsc->line_dsc->width = 1;
-            dsc->line_dsc->dash_width = 4;
-            dsc->line_dsc->dash_gap = 4;
-            dsc->line_dsc->opa = LV_OPA_40;
+        if (idx == SER_TARGET_PRESSURE || idx == SER_TARGET_TEMP) {
+            const bool temperature = idx == SER_TARGET_TEMP;
+            dsc->line_dsc->width = temperature ? 2 : 1;
+            dsc->line_dsc->dash_width = temperature ? 0 : 4;
+            dsc->line_dsc->dash_gap = temperature ? 0 : 4;
+            // Each sample interval spans about five pixels, including sloping targets.
+            dsc->line_dsc->opa = temperature ? (dsc->id % 2 ? LV_OPA_TRANSP : LV_OPA_90) : LV_OPA_40;
         } else if (idx == SER_FLOW) {
             dsc->line_dsc->width = 2;
             dsc->line_dsc->dash_width = 6;
             dsc->line_dsc->dash_gap = 3;
             dsc->line_dsc->opa = LV_OPA_90;
         } else {
-            dsc->line_dsc->width = 3;
+            dsc->line_dsc->width = idx == SER_PRESSURE ? 3 : 2;
             dsc->line_dsc->dash_width = 0;
             dsc->line_dsc->dash_gap = 0;
             dsc->line_dsc->opa = LV_OPA_COVER;
@@ -552,8 +612,8 @@ void ShotChart8048::partDrawCb(lv_event_t *e) {
         return;
     }
 
-    // Endpoint dots on actual Pressure and Flow traces
-    if (idx == SER_TARGET_PRESSURE || dsc->p2 == nullptr || self->pointCount < 2 ||
+    // Endpoint dots on measured traces
+    if (idx == SER_TARGET_PRESSURE || idx == SER_TARGET_TEMP || dsc->p2 == nullptr || self->pointCount < 2 ||
         dsc->id != static_cast<uint32_t>(self->pointCount - 2))
         return;
     lv_draw_rect_dsc_t dot;
