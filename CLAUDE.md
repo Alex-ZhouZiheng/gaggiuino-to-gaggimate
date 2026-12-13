@@ -11,7 +11,7 @@ Work happens on `main`, published as github.com/Alex-ZhouZiheng/gaggiuino-to-gag
 
 The Gaggiuino board switches 230 V loads: the boiler SSR on PA15, the pump triac gate on PA1 (MOC3021 random-phase opto plus a triac), and the solenoid on PC13 (AQH2213 zero-cross SSR).
 - Never weaken safe-off, the output interlock or the watchdog to make something work.
-- Never guess original-hardware facts (pins, polarities, chips, timings, calibration). Settle them from `~/gaggimate/research/` or by reverse-engineering the original firmware: an Orca Antigravity worker using rea, target `~/gaggimate/research/firmware/performance-pcb-pca (4).bin`. Anything still unproven gets an `// UNVERIFIED:` comment.
+- Never guess original-hardware facts (pins, polarities, chips, timings, calibration). Settle them from `~/gaggimate/research/` or by reverse-engineering the original firmware with rea, target `~/gaggimate/research/firmware/performance-pcb-pca (4).bin`. Anything still unproven gets an `// UNVERIFIED:` comment.
 - USB-serial logging is development-only. In service the board sits inside the machine with no USB host attached.
 - The user has no oscilloscope. Bench checks rely on a multimeter, the dev build's diagnostic log, a lamp as dummy load and, optionally, a cheap logic analyzer on 3.3 V signals.
 
@@ -58,5 +58,5 @@ After any shared-code change, build all of these. Upload the U585 over USB DFU w
 - Keep Gaggiuino changes behind `ARDUINO_ARCH_STM32` or in Gaggiuino-specific files, so the upstream diff stays small.
 - Every write to a mains output checks the fault latch and the actuator's generation inside `coffee::Guard`. Never write those pins any other way.
 - No blocking calls on control paths: no `Serial.write`, no waiting mutexes, no `delay` inside a `Guard`.
-- Delegate work to other agents through Orca workers (`orca-ide orchestration worker-start …`), not plain `codex exec`. Codex workers use `--model gpt-6.2-astra --effort medium`; Antigravity workers use `--model gemini-4-neon-medium --effort medium`.
+- Delegate work to other agents with the agent-cast skill. Work that edits code goes through its `work` scene, which gives the agent an isolated copy; check its changes before taking them. Codex uses `--model gpt-6.3-astra --effort medium`; Antigravity uses `--model gemini-4-neon-medium --effort medium`.
 - Commit only when asked. Commits end with the session's attribution lines.
