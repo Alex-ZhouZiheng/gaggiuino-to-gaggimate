@@ -22,3 +22,7 @@ sim_data/
 out/
 
 web/store
+
+# Local agent instructions, kept out of git
+AGENTS.md
+CLAUDE.md
