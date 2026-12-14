@@ -208,6 +208,12 @@ static esp_err_t start(const esp_lcd_rgb_panel_config_t *cfg) {
     err = gdma_get_channel_id(panel.dma, &scan.channel);
     if (err != ESP_OK)
         return err;
+    // Every GDMA channel starts at priority 0. The AES/SHA accelerators
+    // (MBEDTLS_HARDWARE_AES/SHA) run through shared GDMA channels during
+    // each TLS handshake, so at equal priority they share arbitration with
+    // the scanout. The panel has no slack, crypto does: give scanout the
+    // maximum TX priority (0..9 on the S3). Channel reset keeps it.
+    gdma_ll_tx_set_priority(GDMA_LL_GET_HW(0), scan.channel, 9);
     configure(cfg);
     err = esp_intr_alloc(lcd_periph_signals.panels[0].irq_id, ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL2 | ESP_INTR_FLAG_LEVEL1,
                          frame_end, NULL, &panel.irq);

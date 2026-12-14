@@ -23,8 +23,22 @@
 
 static WebUIPlugin *g_webUIPlugin = nullptr;
 
-// Route mbedTLS allocations to PSRAM.
+// Route the large mbedTLS allocations (the ~16 KB record buffers) to PSRAM.
+// Small ones (bignums, X.509 and cipher contexts) are touched constantly during
+// the handshake; in PSRAM their cache misses share the MSPI bus with the RGB
+// scanout's PSRAM reads and make the panel shift. Keep those internal while
+// internal RAM has headroom.
+static constexpr size_t MBEDTLS_SMALL_ALLOC = 4096;
+static constexpr size_t MBEDTLS_INTERNAL_RESERVE = 48 * 1024;
 static void *mbedtlsPsramCalloc(size_t n, size_t size) { // NOSONAR
+    if (size != 0 && n > SIZE_MAX / size)
+        return nullptr;
+    const size_t total = n * size;
+    if (total <= MBEDTLS_SMALL_ALLOC && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > MBEDTLS_INTERNAL_RESERVE) {
+        void *p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (p != nullptr)
+            return p;
+    }
     void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (p == nullptr) {
         p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
