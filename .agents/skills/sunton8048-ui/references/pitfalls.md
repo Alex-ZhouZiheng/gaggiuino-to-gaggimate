@@ -9,6 +9,9 @@ Concrete bugs encountered during the 800×480 Sunton UI implementation and their
 - **Audit fallback / boot-time strings, not just steady-state labels**
   - *What broke*: `standbyClock` renders `"--:--"` before NTP sync, but `font_mono_112.c` omitted hyphen `'-'` (`0x2D`), rendering `□□:□□` on real hardware boot.
   - *Rule*: Whenever subsetting a font with `lv_font_conv`, explicitly include all fallback, negative, punctuation, and unit glyphs (`0x2D` `-`, `0x2E` `.`, `0xB0` `°`, `0xB7` `·`, `0x2212` `−`, `0x2026` `…`, `0x25` `%`, `AM`/`PM` for 12h clocks).
+- **Barlow figures are proportional by default**
+  - *What broke*: `lv_font_conv` ignores OpenType features, so Barlow's default proportional digits made live readouts shift sideways as they changed.
+  - *Fix*: `scripts/gen_sunton8048_fonts.py` freezes the `tnum` substitutions into the character map for every `font_num_*`. Use `font_num_*` for any number that updates live.
 - **Lucide TTF + `lv_font_conv` crash**
   - *What broke*: Stock `lucide.ttf` fails `lv_font_conv` with `Coverage format must be 1 or 2`.
   - *Fix*: Strip OpenType layout tables (`GSUB`, `GPOS`, `GDEF`) from `lucide.ttf` before running `lv_font_conv`.

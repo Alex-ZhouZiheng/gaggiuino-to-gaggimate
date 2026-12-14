@@ -83,8 +83,8 @@ void drawAxisAndGrid(lv_obj_t *chart, lv_draw_ctx_t *drawCtx, const Palette &pal
 
     lv_draw_label_dsc_t lbl;
     lv_draw_label_dsc_init(&lbl);
-    lbl.font = &font_mono_12;
-    lbl.color = lv_color_hex(pal.fg3);
+    lbl.font = &font_num_14;
+    lbl.color = lv_color_hex(pal.fg2);
     lbl.opa = LV_OPA_COVER;
 
     const float step = yRange > 12.0f ? 4.0f : 3.0f;
@@ -97,8 +97,8 @@ void drawAxisAndGrid(lv_obj_t *chart, lv_draw_ctx_t *drawCtx, const Palette &pal
         lv_draw_line(drawCtx, &grid, &p1, &p2);
 
         snprintf(buf, sizeof(buf), "%d", static_cast<int>(lroundf(v)));
-        const lv_area_t ta = {static_cast<lv_coord_t>(content.x1 - PAD_LEFT), static_cast<lv_coord_t>(y - 7),
-                              static_cast<lv_coord_t>(content.x1 - 4), static_cast<lv_coord_t>(y + 8)};
+        const lv_area_t ta = {static_cast<lv_coord_t>(content.x1 - PAD_LEFT), static_cast<lv_coord_t>(y - 8),
+                              static_cast<lv_coord_t>(content.x1 - 6), static_cast<lv_coord_t>(y + 9)};
         lv_draw_label(drawCtx, &lbl, &ta, buf, nullptr);
     }
 }
@@ -127,7 +127,7 @@ void drawPhaseMarker(lv_draw_ctx_t *drawCtx, const lv_area_t &content, const Pal
 
     char fitted[24];
     const size_t fullLen = std::strlen(name);
-    lv_coord_t textW = lv_txt_get_width(name, static_cast<uint32_t>(fullLen), &font_sg_12, 0, LV_TEXT_FLAG_NONE);
+    lv_coord_t textW = lv_txt_get_width(name, static_cast<uint32_t>(fullLen), &font_text_14, 0, LV_TEXT_FLAG_NONE);
     if (textW <= availW) {
         snprintf(fitted, sizeof(fitted), "%s", name);
     } else {
@@ -142,7 +142,7 @@ void drawPhaseMarker(lv_draw_ctx_t *drawCtx, const lv_area_t &content, const Pal
                 continue;
             std::memcpy(fitted, name, n);
             std::memcpy(fitted + n, ELLIPSIS, 4);
-            const lv_coord_t w = lv_txt_get_width(fitted, static_cast<uint32_t>(n + 3), &font_sg_12, 0, LV_TEXT_FLAG_NONE);
+            const lv_coord_t w = lv_txt_get_width(fitted, static_cast<uint32_t>(n + 3), &font_text_14, 0, LV_TEXT_FLAG_NONE);
             if (w <= availW) {
                 bestLen = n;
                 bestW = w;
@@ -158,7 +158,7 @@ void drawPhaseMarker(lv_draw_ctx_t *drawCtx, const lv_area_t &content, const Pal
 
     lv_draw_label_dsc_t lbl;
     lv_draw_label_dsc_init(&lbl);
-    lbl.font = &font_sg_12;
+    lbl.font = &font_text_14;
     lbl.color = lv_color_hex(pal.fg2);
     lbl.opa = LV_OPA_COVER;
     const lv_area_t ta = {labelX, static_cast<lv_coord_t>(content.y1 - 15),
@@ -179,7 +179,7 @@ void ProfileChart8048::create(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, cons
     styleBaseChart(chart, PROFILE_CHART_POINTS);
     lv_obj_set_size(chart, w, h);
 
-    series[0] = lv_chart_add_series(chart, lv_color_hex(pal.copper), LV_CHART_AXIS_PRIMARY_Y);
+    series[0] = lv_chart_add_series(chart, lv_color_hex(pal.press), LV_CHART_AXIS_PRIMARY_Y);
     series[1] = lv_chart_add_series(chart, lv_color_hex(pal.flow), LV_CHART_AXIS_PRIMARY_Y);
     for (int i = 0; i < 2; i++) {
         for (int j = 0; j < PROFILE_CHART_POINTS; j++)
@@ -190,7 +190,7 @@ void ProfileChart8048::create(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, cons
     lv_obj_add_event_cb(chart, bgDrawCb, LV_EVENT_DRAW_MAIN_BEGIN, this);
     lv_obj_add_event_cb(chart, partDrawCb, LV_EVENT_DRAW_PART_BEGIN, this);
 
-    simpleLabel = makeLabel(wrapper, "", &font_sg_14, pal.fg2);
+    simpleLabel = makeLabel(wrapper, "", &font_text_14, pal.fg2);
     lv_obj_center(simpleLabel);
     lv_obj_add_flag(simpleLabel, LV_OBJ_FLAG_HIDDEN);
 }
@@ -205,7 +205,7 @@ void ProfileChart8048::setSize(lv_coord_t w, lv_coord_t h) {
 void ProfileChart8048::applyTheme(const Palette &palette) {
     pal = palette;
     if (chart) {
-        lv_chart_set_series_color(chart, series[0], lv_color_hex(pal.copper));
+        lv_chart_set_series_color(chart, series[0], lv_color_hex(pal.press));
         lv_chart_set_series_color(chart, series[1], lv_color_hex(pal.flow));
         lv_chart_refresh(chart);
     }
@@ -342,9 +342,7 @@ void ProfileChart8048::partDrawCb(lv_event_t *e) {
         return;
     const bool isFlow = dsc->sub_part_ptr == self->series[1];
     dsc->line_dsc->width = isFlow ? 2 : 3;
-    dsc->line_dsc->dash_width = isFlow ? 5 : 0;
-    dsc->line_dsc->dash_gap = isFlow ? 3 : 0;
-    dsc->line_dsc->opa = isFlow ? LV_OPA_80 : LV_OPA_COVER;
+    dsc->line_dsc->opa = LV_OPA_COVER;
 }
 
 // ---------------- ShotChart8048 ----------------
@@ -381,7 +379,7 @@ void ShotChart8048::applyTheme(const Palette &palette) {
     pal = palette;
     if (chart == nullptr)
         return;
-    const uint32_t colors[SER_COUNT] = {pal.copper, pal.flow, pal.copper, pal.temp, pal.fg2, pal.press, pal.fg2};
+    const uint32_t colors[SER_COUNT] = {pal.press, pal.flow, pal.press, pal.temp, pal.fg2, pal.out, pal.fg2};
     for (int s = 0; s < SER_COUNT; s++)
         lv_chart_set_series_color(chart, series[s], lv_color_hex(colors[s]));
     lv_chart_refresh(chart);
@@ -528,12 +526,37 @@ void ShotChart8048::bgDrawCb(lv_event_t *e) {
     }
 }
 
+void ShotChart8048::formatEndLabel(int series, float value, char *buf, size_t len) {
+    if (!std::isfinite(value)) {
+        snprintf(buf, len, "--");
+        return;
+    }
+    switch (series) {
+    case SER_PRESSURE:
+        snprintf(buf, len, "%.1f bar", value);
+        break;
+    case SER_FLOW:
+        snprintf(buf, len, "%.1f ml/s", value);
+        break;
+    case SER_TEMP:
+        snprintf(buf, len, "%.1f °C", value * 10.0f); // stored /10 to share the bar axis
+        break;
+    case SER_WEIGHT_FLOW:
+        snprintf(buf, len, "%.1f g/s", value);
+        break;
+    case SER_WEIGHT:
+        snprintf(buf, len, "%.1f g", value * 10.0f);
+        break;
+    default:
+        snprintf(buf, len, "%.1f", value);
+        break;
+    }
+}
+
 void ShotChart8048::labelsCb(lv_event_t *e) {
     auto *self = static_cast<ShotChart8048 *>(lv_event_get_user_data(e));
     if (self->pointCount < 2)
         return;
-    static const char *names[SER_COUNT] = {"Goal bar", "In ml/s", "Pressure", "Temp /10", "Goal °C /10",
-                                           "Out g/s", "Weight /10"};
     lv_area_t area;
     lv_obj_get_content_coords(self->chart, &area);
     const int last = self->pointCount - 1;
@@ -544,6 +567,9 @@ void ShotChart8048::labelsCb(lv_event_t *e) {
     } labels[SER_COUNT];
     int count = 0;
     for (int s = 0; s < SER_COUNT; s++) {
+        // Targets are explained by the legend; label only measured traces.
+        if (s == SER_TARGET_PRESSURE || s == SER_TARGET_TEMP)
+            continue;
         const auto value = self->points[s][last];
         if (value == LV_CHART_POINT_NONE)
             continue;
@@ -558,18 +584,21 @@ void ShotChart8048::labelsCb(lv_event_t *e) {
 
     lv_draw_label_dsc_t text;
     lv_draw_label_dsc_init(&text);
-    text.font = &font_sg_12;
-    constexpr int spacing = 17;
+    text.font = &font_text_16b;
+    constexpr int spacing = 21;
+    const Sample &latest = self->history[(self->historyStart + self->historyCount - 1) % SHOT_HISTORY_POINTS];
     int top = area.y1;
+    char buf[20];
     for (int i = 0; i < count; i++) {
         const int s = labels[i].series;
         const int bottom = area.y2 - (count - i - 1) * spacing;
         const int y = LV_CLAMP(top, labels[i].y, bottom);
         top = y + spacing;
+        formatEndLabel(s, latest.values[s], buf, sizeof(buf));
         text.color = self->series[s]->color;
         lv_area_t box;
-        lv_area_set(&box, x, y - 8, x + 78, y + 8);
-        lv_draw_label(lv_event_get_draw_ctx(e), &text, &box, names[s], nullptr);
+        lv_area_set(&box, x, y - 10, x + 84, y + 10);
+        lv_draw_label(lv_event_get_draw_ctx(e), &text, &box, buf, nullptr);
     }
 }
 
@@ -598,11 +627,6 @@ void ShotChart8048::partDrawCb(lv_event_t *e) {
             dsc->line_dsc->dash_gap = temperature ? 0 : 4;
             // Each sample interval spans about five pixels, including sloping targets.
             dsc->line_dsc->opa = temperature ? (dsc->id % 2 ? LV_OPA_TRANSP : LV_OPA_90) : LV_OPA_40;
-        } else if (idx == SER_FLOW) {
-            dsc->line_dsc->width = 2;
-            dsc->line_dsc->dash_width = 6;
-            dsc->line_dsc->dash_gap = 3;
-            dsc->line_dsc->opa = LV_OPA_90;
         } else {
             dsc->line_dsc->width = idx == SER_PRESSURE ? 3 : 2;
             dsc->line_dsc->dash_width = 0;

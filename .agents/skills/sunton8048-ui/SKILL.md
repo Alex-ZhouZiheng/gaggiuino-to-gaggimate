@@ -20,7 +20,9 @@ Use this skill before changing any UI code in `src/display/ui/sunton8048/`. It e
 4. **No leakage**: Never expose tech stack or meta copy in the UI.
 5. **Direct copy**: Use plain verbs and nouns (`Brew`, `Flush`, `Check`, `Update`, `Delete`, `Apply`).
 6. **Flat stratification**: Never nest cards inside cards or add colored top accent bars; stratify using whitespace, typography scale, and `1px` hairlines.
-7. **Icons & themes**: Never use emojis; use uniform-stroke monochrome Lucide glyphs only. Every new widget, divider, modal, and pressed state **must** support both Dark (`#11100F` / `#D1864D`) and Light (`#F4F1EC` / `#A85F2A`) palettes via `applyThemeToWidgets()`.
+7. **Icons & themes**: Never use emojis; use uniform-stroke monochrome Lucide glyphs only. Every new widget, divider, modal, and pressed state **must** support both Dark (`#0C131A` / accent `#7FBFFF`) and Light (`#F3F6F9` / accent `#1F6FB8`) palettes via `applyThemeToWidgets()`.
+8. **One hue per data series**: pressure `press` (blue, shared with the accent), water flow `flow` (green), temperature `temp` (coral), cup flow `out` (violet). Readout values stay `fg`; tie them to their curve with a short colour swatch, never by colouring the number. Warnings use `warn` (amber), Stop and pressure left in the boiler use `danger`.
+9. **Type and touch**: Barlow only (`font_text_*` proportional, `font_num_*` tabular figures for anything that changes while you watch). New screens use 14 / 16 / 20 / 28 / 40 px, Regular plus SemiBold, nothing under 14 px. Primary touch targets are at least 64 px (about 7.5 mm on this panel); secondary buttons at least 44 px. Regenerate fonts with `scripts/gen_sunton8048_fonts.py`, never by hand.
 
 ## 2. Architecture & State Invariants
 

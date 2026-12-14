@@ -39,7 +39,7 @@ Sunton8048UI::Sunton8048UI(Controller *controller, Driver *driver, PluginManager
 
 void Sunton8048UI::toggleWeightPlot() {
     plotWeight = !plotWeight;
-    weightPlotBtn.variant = plotWeight ? ui8048::PillVariant::Copper : ui8048::PillVariant::Outline;
+    weightPlotBtn.variant = plotWeight ? ui8048::PillVariant::Accent : ui8048::PillVariant::Outline;
     ui8048::applyPillStyle(weightPlotBtn, pal);
     ui8048::setTextIfChanged(weightPlotBtn.label, plotWeight ? "Plot g: On" : "Plot g: Off");
     Preferences prefs;

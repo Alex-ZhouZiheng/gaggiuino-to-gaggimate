@@ -213,6 +213,8 @@ class Sunton8048UI {
     String qrLastInfoContent;
     String qrLastWelcomeContent;
     bool lastBrewScaleVisible = true;
+    bool lastBrewLegendVisible = true;
+    String shotPhaseName; // current shot phase for the topbar; empty off the shot page
 
     // Modal state
     ActionModalKind actionModalKind = ActionModalKind::None;
@@ -266,7 +268,10 @@ class Sunton8048UI {
         lv_obj_t *label = nullptr;
     };
     NavItem navItems[7];
+    lv_obj_t *topbarBrand = nullptr;
     lv_obj_t *topbarProfileLabel = nullptr;
+    lv_obj_t *topbarPhaseDot = nullptr;
+    lv_obj_t *topbarPhaseLabel = nullptr;
     lv_obj_t *topbarWarnPill = nullptr;
     lv_obj_t *topbarWarnIcon = nullptr;
     lv_obj_t *topbarWarnText = nullptr;
@@ -291,17 +296,16 @@ class Sunton8048UI {
     // Brew page widgets
     ui8048::ArcGauge brewBoilerGauge;
     ui8048::ArcGauge brewPressureGauge;
-    lv_obj_t *brewGaugeDivider = nullptr;
+    bool brewPressureAlert = false;
     lv_obj_t *brewProfileHeader = nullptr;
     lv_obj_t *brewProfileName = nullptr;
-    lv_obj_t *brewInKey = nullptr;
+    ui8048::PillButton brewProfilesBtn;
     lv_obj_t *brewInVal = nullptr;
-    lv_obj_t *brewOutKey = nullptr;
+    lv_obj_t *brewInKey = nullptr;
+    lv_obj_t *brewArrow = nullptr;
     lv_obj_t *brewOutVal = nullptr;
-    lv_obj_t *brewTimeKey = nullptr;
-    lv_obj_t *brewTimeVal = nullptr;
-    lv_obj_t *brewProfileLink = nullptr;
-    lv_obj_t *brewProfileChev = nullptr;
+    lv_obj_t *brewOutKey = nullptr;
+    lv_obj_t *brewRatioVal = nullptr;
     lv_obj_t *brewLegendRow = nullptr;
     lv_obj_t *brewLegendPressLine = nullptr;
     lv_obj_t *brewLegendPressText = nullptr;
@@ -315,45 +319,48 @@ class Sunton8048UI {
     lv_obj_t *brewScaleMode = nullptr;
     ui8048::PillButton brewSetDoseBtn;
     ui8048::PillButton brewTareBtn;
+    lv_obj_t *brewTempTitle = nullptr;
     lv_obj_t *brewModeWeightTab = nullptr;
     lv_obj_t *brewModeTimeTab = nullptr;
-    lv_obj_t *brewAdjustHint = nullptr;
     lv_obj_t *brewDirtyRow = nullptr;
     ui8048::PillButton brewSaveBtn;
     ui8048::PillButton brewSaveNewBtn;
     ui8048::PillButton brewResetBtn;
+    lv_obj_t *brewTempBox = nullptr;
     lv_obj_t *brewTempDec = nullptr;
     lv_obj_t *brewTempInc = nullptr;
     lv_obj_t *brewTempBtn = nullptr;
-    lv_obj_t *brewTempKey = nullptr;
     lv_obj_t *brewTempVal = nullptr;
+    lv_obj_t *brewTargetBox = nullptr;
     lv_obj_t *brewTargetDec = nullptr;
     lv_obj_t *brewTargetInc = nullptr;
-    lv_obj_t *brewTargetKey = nullptr;
     lv_obj_t *brewTargetVal = nullptr;
     ui8048::PillButton brewFlushBtn;
     ui8048::PillButton brewStartBtn;
 
     // Status page widgets (Chart view + Progress view)
     lv_obj_t *statusChartContainer = nullptr;
-    lv_obj_t *statusPhaseLabel = nullptr;
-    lv_obj_t *statusProfileLabel = nullptr;
+    lv_obj_t *statusTimeKey = nullptr;
     lv_obj_t *statusTimerLabel = nullptr;
+    lv_obj_t *statusWeightKey = nullptr;
     lv_obj_t *statusYieldLabel = nullptr;
     lv_obj_t *statusYieldTargetLabel = nullptr;
     lv_obj_t *statusProgressTrack = nullptr;
     lv_obj_t *statusProgressFill = nullptr;
-    ui8048::ShotChart8048 statusShotChart;
     lv_obj_t *statusStatPressKey = nullptr;
     lv_obj_t *statusStatPressVal = nullptr;
+    lv_obj_t *statusStatPressUnit = nullptr;
     lv_obj_t *statusStatPressBar = nullptr;
     lv_obj_t *statusStatFlowKey = nullptr;
     lv_obj_t *statusStatFlowVal = nullptr;
+    lv_obj_t *statusStatFlowUnit = nullptr;
     lv_obj_t *statusStatFlowBar = nullptr;
-    lv_obj_t *statusStatTempKey = nullptr;
-    lv_obj_t *statusStatTempVal = nullptr;
-    lv_obj_t *statusStatWeightKey = nullptr;
-    lv_obj_t *statusStatWeightVal = nullptr;
+    ui8048::ShotChart8048 statusShotChart;
+    // Legend under the shot chart: pressure, boiler, target temp, water flow, cup flow, weight
+    static constexpr int STATUS_LEGEND_COUNT = 6;
+    lv_obj_t *statusLegendItems[STATUS_LEGEND_COUNT] = {};
+    lv_obj_t *statusLegendTexts[STATUS_LEGEND_COUNT] = {};
+    std::vector<lv_obj_t *> statusLegendMarks[STATUS_LEGEND_COUNT];
     ui8048::PillButton statusActionBtn;
 
     lv_obj_t *statusProgContainer = nullptr;

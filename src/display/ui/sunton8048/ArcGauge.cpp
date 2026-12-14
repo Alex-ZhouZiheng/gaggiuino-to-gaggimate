@@ -13,29 +13,44 @@ float clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
 } // namespace
 
 void ArcGauge::create(lv_obj_t *parent, lv_coord_t size, float minVal, float maxVal, const char *unit, const char *label,
-                      Accent accent, const Palette &palette) {
+                      Role role, const Palette &palette, bool unitInline) {
     gaugeSize = size;
     minV = minVal;
     maxV = maxVal;
-    accentKind = accent;
+    roleKind = role;
     pal = palette;
 
     container = makeBox(parent, size, size);
     lv_obj_add_event_cb(container, drawCb, LV_EVENT_DRAW_MAIN, this);
 
+    const bool huge = size >= 220;
     const bool large = size >= 180;
-    const bool medium = !large && size >= 148;
-    const lv_font_t *valFont = large ? &font_mono_48 : (medium ? &font_mono_28 : &font_mono_22);
-    const lv_font_t *subFont = &font_sg_12;
+    const lv_font_t *valFont = huge ? &font_num_48 : (large ? &font_num_40b : &font_num_28b);
 
-    valueLabel = makeLabel(container, "--", valFont, pal.fg);
-    lv_obj_align(valueLabel, LV_ALIGN_CENTER, 0, large ? -8 : (medium ? -6 : -5));
+    valueRow = makeFlexRow(container, LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, 3);
+    valueLabel = makeLabel(valueRow, "--", valFont, pal.fg);
+    if (unitInline) {
+        unitLabel = makeLabel(valueRow, unit, &font_num_20b, pal.fg2);
+        lv_obj_set_style_pad_bottom(unitLabel, large ? 6 : 3, 0);
+    } else {
+        unitLabel = makeLabel(container, unit, large ? &font_text_16 : &font_text_14, pal.fg2);
+    }
 
-    unitLabel = makeLabel(container, unit, subFont, pal.fg2);
-    lv_obj_align(unitLabel, LV_ALIGN_CENTER, 0, large ? 28 : (medium ? 20 : 15));
+    statusRow = makeFlexRow(container, LV_SIZE_CONTENT, LV_SIZE_CONTENT, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, 6);
+    statusDot = makeBox(statusRow, 8, 8);
+    lv_obj_set_style_radius(statusDot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(statusDot, LV_OPA_COVER, 0);
+    statusLabel = makeLabel(statusRow, "", &font_text_16b, pal.fg2);
+    lv_obj_add_flag(statusRow, LV_OBJ_FLAG_HIDDEN);
 
-    captionLabel = makeLabel(container, label, subFont, pal.fg2);
-    lv_obj_align(captionLabel, LV_ALIGN_BOTTOM_MID, 0, large ? -4 : -2);
+    const lv_coord_t valueY = large ? -8 : -6;
+    lv_obj_align(valueRow, LV_ALIGN_CENTER, 0, valueY);
+    if (!unitInline)
+        lv_obj_align(unitLabel, LV_ALIGN_CENTER, 0, large ? 26 : 18);
+    lv_obj_align(statusRow, LV_ALIGN_CENTER, 0, large ? 30 : 22);
+
+    captionLabel = makeLabel(container, label, &font_text_16b, pal.fg);
+    lv_obj_align(captionLabel, LV_ALIGN_BOTTOM_MID, 0, large ? -2 : 0);
 }
 
 void ArcGauge::setRange(float minVal, float maxVal) {
@@ -60,14 +75,43 @@ void ArcGauge::setValues(float currentVal, float targetVal, const char *valueTex
         lv_obj_invalidate(container);
 }
 
+void ArcGauge::setStatus(const char *text, uint32_t colorHex) {
+    if (statusRow == nullptr)
+        return;
+    if (text == nullptr || text[0] == '\0') {
+        lv_obj_add_flag(statusRow, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_clear_flag(statusRow, LV_OBJ_FLAG_HIDDEN);
+    setTextIfChanged(statusLabel, text);
+    if (colorHex != statusColor) {
+        statusColor = colorHex;
+        lv_obj_set_style_text_color(statusLabel, lv_color_hex(colorHex), 0);
+        lv_obj_set_style_bg_color(statusDot, lv_color_hex(colorHex), 0);
+    }
+}
+
+void ArcGauge::setAlert(bool alert) {
+    if (alert == alertOn)
+        return;
+    alertOn = alert;
+    applyValueColor();
+    if (container)
+        lv_obj_invalidate(container);
+}
+
+void ArcGauge::applyValueColor() {
+    if (valueLabel)
+        lv_obj_set_style_text_color(valueLabel, lv_color_hex(alertOn ? pal.danger : pal.fg), 0);
+}
+
 void ArcGauge::applyTheme(const Palette &palette) {
     pal = palette;
-    if (valueLabel)
-        lv_obj_set_style_text_color(valueLabel, lv_color_hex(pal.fg), 0);
+    applyValueColor();
     if (unitLabel)
         lv_obj_set_style_text_color(unitLabel, lv_color_hex(pal.fg2), 0);
     if (captionLabel)
-        lv_obj_set_style_text_color(captionLabel, lv_color_hex(pal.fg2), 0);
+        lv_obj_set_style_text_color(captionLabel, lv_color_hex(pal.fg), 0);
     if (container)
         lv_obj_invalidate(container);
 }
@@ -132,7 +176,7 @@ void ArcGauge::onDraw(lv_draw_ctx_t *drawCtx) {
     const float pct = span > 0.001f ? clamp01((curV - minV) / span) : 0.0f;
     if (pct > 0.01f) {
         const uint16_t endDeg = static_cast<uint16_t>(lroundf(START_DEG + pct * SWEEP_DEG)) % 360;
-        arcDsc.color = lv_color_hex(accentKind == Accent::Copper ? pal.copper : pal.press);
+        arcDsc.color = lv_color_hex(alertOn ? pal.danger : (roleKind == Role::Temp ? pal.temp : pal.press));
         lv_draw_arc(drawCtx, &arcDsc, &center, radius, 150, endDeg);
     }
 

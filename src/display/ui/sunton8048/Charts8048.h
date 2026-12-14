@@ -76,6 +76,7 @@ class ShotChart8048 {
     static void bgDrawCb(lv_event_t *e);
     static void partDrawCb(lv_event_t *e);
     static void labelsCb(lv_event_t *e);
+    static void formatEndLabel(int series, float value, char *buf, size_t len);
     static void zoomAnimCb(void *var, int32_t value);
 
     lv_obj_t *chart = nullptr;

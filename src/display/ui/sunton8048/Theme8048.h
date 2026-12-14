@@ -8,64 +8,76 @@ namespace ui8048 {
 
 struct Palette {
     uint32_t bg;
-    uint32_t bgSub;
-    uint32_t bgAct;
+    uint32_t bgSub;      // filled controls: steppers, secondary buttons
+    uint32_t bgAct;      // pressed state and the active rail item
     uint32_t line;
     uint32_t lineStrong;
     uint32_t fg;
     uint32_t fg2;
     uint32_t fg3;
-    uint32_t copper;
-    uint32_t copperFg;
-    uint32_t press;
-    uint32_t flow;
-    uint32_t temp;
-    uint32_t danger;
+    uint32_t accent;     // interface accent: primary button, active rail item, links
+    uint32_t accentFg;   // text on an accent fill
+    uint32_t press;      // pressure data
+    uint32_t flow;       // water (pump) flow data
+    uint32_t temp;       // temperature data
+    uint32_t out;        // cup (scale) flow data
+    uint32_t ok;         // boiler at temperature
+    uint32_t danger;     // Stop, pressure left in the boiler
+    uint32_t warn;       // active warnings
     uint32_t warnBg;
     uint32_t tickOff;
 };
 
+// Slate blue. Each data series owns one hue: pressure blue, water flow green,
+// temperature coral, cup flow violet. Pressure shares the accent blue; nothing
+// else does.
 constexpr Palette PALETTE_DARK = {
-    .bg = 0x11100F,
-    .bgSub = 0x181715,
-    .bgAct = 0x22201D,
-    .line = 0x282623,
-    .lineStrong = 0x45423E,
-    .fg = 0xF2EDE4,
-    .fg2 = 0x9C958B,
-    .fg3 = 0x635E57,
-    .copper = 0xD1864D,
-    .copperFg = 0x11100F,
-    .press = 0x5EB0E5,
-    .flow = 0x5CC49A,
-    .temp = 0xDC5B4B,
-    .danger = 0xC93B2B,
-    .warnBg = 0x261B0E,
-    .tickOff = 0x33302D,
+    .bg = 0x0C131A,
+    .bgSub = 0x162431,
+    .bgAct = 0x1E3142,
+    .line = 0x293844,
+    .lineStrong = 0x3D5163,
+    .fg = 0xEDF5FF,
+    .fg2 = 0x9BAEBE,
+    .fg3 = 0x5F7385,
+    .accent = 0x7FBFFF,
+    .accentFg = 0x0C131A,
+    .press = 0x7FBFFF,
+    .flow = 0x5EDBB6,
+    .temp = 0xFF997E,
+    .out = 0xC4A0FF,
+    .ok = 0x5EDBB6,
+    .danger = 0xDD534A,
+    .warn = 0xF2B45C,
+    .warnBg = 0x2A2214,
+    .tickOff = 0x223241,
 };
 
 constexpr Palette PALETTE_LIGHT = {
-    .bg = 0xF4F1EC,
-    .bgSub = 0xEBE6DE,
-    .bgAct = 0xDFD9CE,
-    .line = 0xDDD8D0,
-    .lineStrong = 0xBDB6AC,
-    .fg = 0x181614,
-    .fg2 = 0x615B53,
-    .fg3 = 0x928B81,
-    .copper = 0xA85F2A,
-    .copperFg = 0xFAF8F5,
-    .press = 0x1F74AB,
-    .flow = 0x1D8A5E,
-    .temp = 0xC43D2D,
-    .danger = 0xB82E20,
-    .warnBg = 0xF7EAD4,
-    .tickOff = 0xD3CEC5,
+    .bg = 0xF3F6F9,
+    .bgSub = 0xE3EAF1,
+    .bgAct = 0xD3DEE8,
+    .line = 0xD3DDE6,
+    .lineStrong = 0xAEBDCB,
+    .fg = 0x0F1A24,
+    .fg2 = 0x4D5F6F,
+    .fg3 = 0x8796A4,
+    .accent = 0x1F6FB8,
+    .accentFg = 0xFFFFFF,
+    .press = 0x1F6FB8,
+    .flow = 0x13896A,
+    .temp = 0xD2553A,
+    .out = 0x7B55C9,
+    .ok = 0x13896A,
+    .danger = 0xC63A2F,
+    .warn = 0xA86A12,
+    .warnBg = 0xFBEFD9,
+    .tickOff = 0xD5DEE6,
 };
 
 inline const Palette &paletteForTheme(int themeMode) { return themeMode == 1 ? PALETTE_LIGHT : PALETTE_DARK; }
 
-enum class PillVariant { Outline, Copper, Danger, Ink };
+enum class PillVariant { Outline, Accent, Danger, Ink };
 
 inline void resetContainer(lv_obj_t *obj) {
     lv_obj_remove_style_all(obj);
@@ -151,12 +163,12 @@ inline void applyPillStyle(const PillButton &pb, const Palette &p) {
     switch (pb.variant) {
     case PillVariant::Outline:
         break;
-    case PillVariant::Copper:
-        bg = p.copper;
+    case PillVariant::Accent:
+        bg = p.accent;
         bgOpa = LV_OPA_COVER;
         borderW = 0;
-        fg = p.copperFg;
-        pressedBg = p.copper;
+        fg = p.accentFg;
+        pressedBg = p.accent;
         break;
     case PillVariant::Danger:
         bg = p.danger;
@@ -232,7 +244,7 @@ inline lv_obj_t *makeCircleStepper(lv_obj_t *parent, lv_coord_t diameter, const 
     lv_obj_set_ext_click_area(btn, extClick);
 
     lv_obj_t *lbl = lv_label_create(btn);
-    lv_obj_set_style_text_font(lbl, diameter >= 46 ? &font_sg_22 : &font_sg_16, 0);
+    lv_obj_set_style_text_font(lbl, diameter >= 46 ? &font_text_22b : &font_text_16b, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(p.fg), 0);
     lv_label_set_text(lbl, symbol);
     lv_obj_center(lbl);
