@@ -70,6 +70,15 @@ class WebUIPlugin : public Plugin {
     void updateOTAStatus(const String &version);
     void updateOTAProgress(uint8_t phase, int progress);
 
+    // The release check is a blocking TLS request. It runs in its own task so the main loop keeps driving the
+    // controller link: on UART a stall past the link timeout drops the link and sends the machine to standby.
+    static void checkTask(void *arg);
+    void startUpdateCheck(unsigned long now);
+    void finishUpdateCheck();
+    void applyPendingOtaSettings();
+    void refreshOtaCache();
+    void emitOtaInfo();
+
     // Core dump download
     void handleCoreDumpDownload(AsyncWebServerRequest *request);
 
@@ -93,7 +102,16 @@ class WebUIPlugin : public Plugin {
     long lastDns = 0;
     std::atomic<bool> updating{false};
     std::atomic<bool> checkRequested{false};
-    std::mutex otaMutex;
+    // checkRunning is set and cleared by loop() only; while it is set, only the check task touches `ota`.
+    std::atomic<bool> checkRunning{false};
+    std::atomic<bool> checkDone{false};
+    // Results of the last check, readable from any task.
+    std::atomic<bool> displayUpdateAvailable{false};
+    std::atomic<bool> controllerUpdateAvailable{false};
+    std::mutex otaMutex; // guards the Strings below; held only for copies, never across network I/O
+    String latestVersion;
+    String pendingReleaseUrl;
+    String pendingControllerVersion;
     bool apMode = false;
     bool serverRunning = false;
     bool pluginHooksRegistered = false;

@@ -66,13 +66,16 @@ void WebUIPlugin::setup(Controller *_controller, PluginManager *_pluginManager) 
         wsHandler.cleanupClients(); // drop dead websocket clients; keep the listener up
     });
     pluginManager->on("controller:ready", [this](Event const &) {
-        ota->setControllerVersion(controller->getSystemInfo().version);
+        {
+            std::lock_guard<std::mutex> guard(otaMutex);
+            pendingControllerVersion = controller->getSystemInfo().version; // applied by loop() between checks
+        }
         ota->init();
     });
     wsHandler.setup(controller, pluginManager);
     wsHandler.onOtaSettings([this](JsonDocument &request) { handleOTASettings(request); });
     wsHandler.onOtaStart([this](JsonDocument &request) { handleOTAStart(request); });
-    wsHandler.setUpdateAvailableProvider([this] { return ota->isUpdateAvailable() || ota->isUpdateAvailable(true); });
+    wsHandler.setUpdateAvailableProvider([this] { return displayUpdateAvailable.load() || controllerUpdateAvailable.load(); });
 
     // On-screen OTA triggers via PluginManager (executed on WebUIPlugin::loop())
     pluginManager->on("ota:update:check", [this](Event const &event) {
@@ -81,15 +84,10 @@ void WebUIPlugin::setup(Controller *_controller, PluginManager *_pluginManager) 
             const String normalized = channel == "latest" ? "latest" : "nightly";
             controller->getSettings().setOTAChannel(normalized);
             std::lock_guard<std::mutex> guard(otaMutex);
-            ota->setReleaseUrl(RELEASE_URL + (normalized == "latest" ? "latest" : "tag/nightly"));
+            pendingReleaseUrl = RELEASE_URL + (normalized == "latest" ? "latest" : "tag/nightly");
         }
         if (!serverRunning || updating.load() || controller->isActive()) {
-            Event infoEv;
-            infoEv.id = "ota:update:info";
-            infoEv.setString("latest", ota->getCurrentVersion());
-            infoEv.setInt("display", ota->isUpdateAvailable(false) ? 1 : 0);
-            infoEv.setInt("controller", ota->isUpdateAvailable(true) ? 1 : 0);
-            pluginManager->trigger(infoEv);
+            emitOtaInfo();
             return;
         }
         checkRequested.store(true);
@@ -112,7 +110,14 @@ void WebUIPlugin::loop() {
 #if defined(GM_GAGGIUINO_TOOLS) && GM_GAGGIUINO_TOOLS
     gaggiuinoTools.loop();
 #endif
-    if (updating.load()) {
+    if (checkDone.exchange(false)) {
+        finishUpdateCheck();
+    }
+    if (!checkRunning.load()) {
+        applyPendingOtaSettings();
+    }
+    // An update waits for a running check: both use the same TLS client.
+    if (updating.load() && !checkRunning.load()) {
         String component;
         {
             std::lock_guard<std::mutex> guard(otaMutex);
@@ -135,29 +140,82 @@ void WebUIPlugin::loop() {
     // must not have the control loop stalled for the duration of the handshake, nor compete
     // with it for memory. isActive() is the reliable "a process is running" signal. Subtraction
     // (not now > last + interval) keeps the interval check millis()-rollover-safe.
-    if (!controller->isActive() &&
+    if (!checkRunning.load() && !updating.load() && !controller->isActive() &&
         (checkRequested.exchange(false) || lastUpdateCheck == 0 || now - lastUpdateCheck > UPDATE_CHECK_INTERVAL)) {
-        {
-            std::lock_guard<std::mutex> guard(otaMutex);
-            ota->checkForUpdates();
-        }
-        const bool dispAvail = ota->isUpdateAvailable(false);
-        const bool ctrlAvail = ota->isUpdateAvailable(true);
-        pluginManager->trigger("ota:update:status", "value", dispAvail || ctrlAvail);
-        Event infoEv;
-        infoEv.id = "ota:update:info";
-        infoEv.setString("latest", ota->getCurrentVersion());
-        infoEv.setInt("display", dispAvail ? 1 : 0);
-        infoEv.setInt("controller", ctrlAvail ? 1 : 0);
-        pluginManager->trigger(infoEv);
-        lastUpdateCheck = now;
-        updateOTAStatus(ota->getCurrentVersion());
+        startUpdateCheck(now);
     }
     wsHandler.loop(now);
     if (now > lastDns + DNS_PERIOD && dnsServer != nullptr) {
         lastDns = now;
         dnsServer->processNextRequest();
     }
+}
+
+void WebUIPlugin::checkTask(void *arg) {
+    auto *self = static_cast<WebUIPlugin *>(arg);
+    self->ota->checkForUpdates();
+    self->checkDone.store(true); // last touch: loop() takes `ota` back from here
+    vTaskDelete(nullptr);
+}
+
+void WebUIPlugin::startUpdateCheck(unsigned long now) {
+    lastUpdateCheck = now;
+    checkRunning.store(true);
+    // Same stack size and priority as the Arduino loop task, where the check used to run; time slicing keeps the
+    // loop (and with it the controller link) running while the handshake computes.
+    if (xTaskCreatePinnedToCore(checkTask, "OTA::check", 8192, this, 1, nullptr, 1) != pdPASS) {
+        ESP_LOGE("WebUIPlugin", "Could not start the update check task");
+        checkRunning.store(false);
+        emitOtaInfo(); // let the screen leave "Checking..."
+    }
+}
+
+void WebUIPlugin::finishUpdateCheck() {
+    checkRunning.store(false);
+    refreshOtaCache();
+    pluginManager->trigger("ota:update:status", "value", displayUpdateAvailable.load() || controllerUpdateAvailable.load());
+    emitOtaInfo();
+    updateOTAStatus("");
+}
+
+// Settings changed from other tasks while a check may have been running; only loop() writes them into `ota`.
+void WebUIPlugin::applyPendingOtaSettings() {
+    String releaseUrl;
+    String controllerVersion;
+    {
+        std::lock_guard<std::mutex> guard(otaMutex);
+        releaseUrl = pendingReleaseUrl;
+        controllerVersion = pendingControllerVersion;
+        pendingReleaseUrl = "";
+        pendingControllerVersion = "";
+    }
+    if (!releaseUrl.isEmpty()) {
+        ota->setReleaseUrl(releaseUrl);
+    }
+    if (!controllerVersion.isEmpty()) {
+        ota->setControllerVersion(controllerVersion);
+        refreshOtaCache();
+    }
+}
+
+void WebUIPlugin::refreshOtaCache() {
+    displayUpdateAvailable.store(ota->isUpdateAvailable(false));
+    controllerUpdateAvailable.store(ota->isUpdateAvailable(true));
+    const String latest = ota->getCurrentVersion();
+    std::lock_guard<std::mutex> guard(otaMutex);
+    latestVersion = latest;
+}
+
+void WebUIPlugin::emitOtaInfo() {
+    Event infoEv;
+    infoEv.id = "ota:update:info";
+    {
+        std::lock_guard<std::mutex> guard(otaMutex);
+        infoEv.setString("latest", latestVersion);
+    }
+    infoEv.setInt("display", displayUpdateAvailable.load() ? 1 : 0);
+    infoEv.setInt("controller", controllerUpdateAvailable.load() ? 1 : 0);
+    pluginManager->trigger(infoEv);
 }
 
 // Linear lookup over the embedded asset table (~60 entries) — a couple of
@@ -352,8 +410,12 @@ void WebUIPlugin::handleOTASettings(JsonDocument &request) {
     if (request["update"].as<bool>()) {
         if (!request["channel"].isNull()) {
             controller->getSettings().setOTAChannel(request["channel"].as<String>() == "latest" ? "latest" : "nightly");
-            ota->setReleaseUrl(RELEASE_URL + (controller->getSettings().getOTAChannel() == "latest" ? "latest" : "tag/nightly"));
-            lastUpdateCheck = 0;
+            {
+                std::lock_guard<std::mutex> guard(otaMutex);
+                pendingReleaseUrl =
+                    RELEASE_URL + (controller->getSettings().getOTAChannel() == "latest" ? "latest" : "tag/nightly");
+            }
+            checkRequested.store(true);
         }
     }
     updateOTAStatus("Checking...");
@@ -988,15 +1050,19 @@ void WebUIPlugin::updateOTAStatus(const String &version) {
     if (!wsHandler.hasClients())
         return;
     Settings const &settings = controller->getSettings();
+    String latest;
+    {
+        std::lock_guard<std::mutex> guard(otaMutex);
+        latest = latestVersion;
+    }
     JsonDocument doc(&psramAllocator);
-    doc["latestVersion"] = ota->getCurrentVersion();
     doc["tp"] = "res:ota-settings";
-    doc["displayUpdateAvailable"] = ota->isUpdateAvailable(false);
-    doc["controllerUpdateAvailable"] = ota->isUpdateAvailable(true);
+    doc["displayUpdateAvailable"] = displayUpdateAvailable.load();
+    doc["controllerUpdateAvailable"] = controllerUpdateAvailable.load();
     doc["displayVersion"] = BUILD_GIT_VERSION;
     doc["controllerVersion"] = controller->getSystemInfo().version;
     doc["hardware"] = controller->getSystemInfo().hardware;
-    doc["latestVersion"] = ota->getCurrentVersion();
+    doc["latestVersion"] = latest;
     doc["channel"] = settings.getOTAChannel();
     doc["updating"] = updating.load();
     // LittleFS usage metrics

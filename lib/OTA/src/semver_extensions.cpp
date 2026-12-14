@@ -25,22 +25,17 @@ semver_t from_string(const string &version) {
     if (version.empty()) {
         return {0, 0, 0, nullptr, nullptr};
     }
-    auto numbers = split(version, '.');
-    auto major = atoi(numbers.at(0).c_str());
-    auto minor = atoi(numbers.at(1).c_str());
-    int patch;
+    // The prerelease is everything after the first '-', dots included: splitting the whole string on '.' cut
+    // "1.10.0-gaggiuino.7" down to "gaggiuino", so every gaggiuino.N compared equal and no update was offered.
+    const auto dash = version.find('-');
+    auto numbers = split(version.substr(0, dash), '.');
+    auto field = [&numbers](size_t i) { return i < numbers.size() ? atoi(numbers[i].c_str()) : 0; };
     char *prerelease_ptr = nullptr;
-
-    auto split_at = numbers.at(2).find('-');
-    if (split_at != string::npos) {
-        patch = atoi(numbers.at(2).substr(0, split_at).c_str());
-        auto prerelease = numbers.at(2).substr(split_at + 1);
-        prerelease_ptr = strdup(prerelease.c_str()); // freed by semver_free
-    } else {
-        patch = atoi(numbers.at(2).c_str());
+    if (dash != string::npos && dash + 1 < version.size()) {
+        prerelease_ptr = strdup(version.substr(dash + 1).c_str()); // freed by semver_free
     }
 
-    semver_t _ver = {major, minor, patch, nullptr, prerelease_ptr};
+    semver_t _ver = {field(0), field(1), field(2), nullptr, prerelease_ptr};
 
     return _ver;
 }
