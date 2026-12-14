@@ -61,9 +61,20 @@ void SdlDriver::init() {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         exit(1);
     }
-    s_window =
-        SDL_CreateWindow("GaggiMate Simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, DISP_W, DISP_H, SDL_WINDOW_SHOWN);
+    // GAGGIMATE_SIM_ZOOM scales the window, e.g. to show the panel at its physical size on a desktop monitor.
+    // LVGL still renders DISP_W x DISP_H; SDL maps mouse input back to panel pixels.
+    double zoom = 1.0;
+    if (const char *z = getenv("GAGGIMATE_SIM_ZOOM")) {
+        const double v = atof(z);
+        if (v >= 0.25 && v <= 8.0)
+            zoom = v;
+    }
+    s_window = SDL_CreateWindow("GaggiMate Simulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                (int)(DISP_W * zoom + 0.5), (int)(DISP_H * zoom + 0.5), SDL_WINDOW_SHOWN);
+    if (zoom != 1.0)
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
     s_renderer = SDL_CreateRenderer(s_window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    SDL_RenderSetLogicalSize(s_renderer, DISP_W, DISP_H);
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, DISP_W, DISP_H);
 
 #if SIM_PANEL_ROUND

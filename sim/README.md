@@ -53,6 +53,9 @@ IDE (CLion/VSCode) it shows up under the `display-sim` environment as the
   # convert to PNG on macOS: sips -s format png shot.bmp --out shot.png
   ```
 
+- **Physical size**: `GAGGIMATE_SIM_ZOOM=<factor>` scales the window, for example to show the 800×480 Sunton
+  panel (95.0 × 53.9 mm active area) at its real size: factor = 95.04 / (monitor width in mm / monitor width in px) / 800.
+  Input is mapped back to panel pixels.
 - **SD card**: start with `GAGGIMATE_SIM_SD=1` to mount a simulated card backed by `sim_data/sdcard`
   (profile images, history on SD). Without it the sim behaves like a panel without a card.
 - **Bluetooth scale**: keys `3` (empty scale), `4` (empty dosing cup, 62.4 g), `5` / `6` (cup with 18.0 g / 20.5 g),
