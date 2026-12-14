@@ -27,25 +27,30 @@ bool ControllerOTA::update(OtaSender *sender, const String &release_url) {
     return transfer(*sender);
 }
 
-// Sanity check on the first chunk, so a wrong asset (an HTML error page, the screen image) is not sent to the
-// controller. The controller verifies the image again before booting it.
-static bool isControllerImage(const uint8_t *data, size_t len) {
 #if defined(GM_GAGGIUINO_TOOLS) && GM_GAGGIUINO_TOOLS
-    // The STM32U585 image is a bare Cortex-M vector table, not an ESP image: initial SP inside SRAM1-3 and a Thumb
-    // reset vector in flash. Same plausibility test as the controller's (lib/Stm32EspCompat/src/GaggiuinoOta.cpp).
-    if (len < 8)
+// Sanity check before anything is sent, so a wrong asset (an HTML error page, the screen image) never reaches the
+// controller, which verifies the image again before booting it. The STM32U585 image is a bare Cortex-M vector table,
+// not an ESP image: initial SP inside SRAM1-3 and a Thumb reset vector in flash, the same plausibility test as the
+// controller's (lib/Stm32EspCompat/src/GaggiuinoOta.cpp). It runs on the saved file: the first chunk a download
+// delivers can be shorter than the 8 bytes it needs.
+static bool isControllerImage(const char *path) {
+    File file = LittleFS.open(path, FILE_READ);
+    uint8_t head[8];
+    const bool complete = file && file.read(head, sizeof(head)) == sizeof(head);
+    if (file)
+        file.close();
+    if (!complete)
         return false;
-    auto word = [data](size_t i) {
-        return static_cast<uint32_t>(data[i]) | static_cast<uint32_t>(data[i + 1]) << 8 |
-               static_cast<uint32_t>(data[i + 2]) << 16 | static_cast<uint32_t>(data[i + 3]) << 24;
+    // Not `word`: Arduino.h defines word(...) as a macro for makeWord, which would silently return the offset.
+    auto le32 = [&head](size_t i) {
+        return static_cast<uint32_t>(head[i]) | static_cast<uint32_t>(head[i + 1]) << 8 |
+               static_cast<uint32_t>(head[i + 2]) << 16 | static_cast<uint32_t>(head[i + 3]) << 24;
     };
-    const uint32_t sp = word(0), reset = word(4);
+    const uint32_t sp = le32(0), reset = le32(4);
     return sp >= 0x20000000u && sp <= 0x200C0000u && (sp & 7) == 0 && (reset & 1) && reset >= 0x08000000u &&
            reset < 0x08200000u;
-#else
-    return len > 0 && data[0] == ESP_IMAGE_HEADER_MAGIC;
-#endif
 }
+#endif
 
 bool ControllerOTA::downloadFile(const String &release_url) {
     File file = LittleFS.open(CONTROLLER_FIRMWARE_PATH, FILE_WRITE, true);
@@ -55,10 +60,12 @@ bool ControllerOTA::downloadFile(const String &release_url) {
     }
     DownloadSink sink;
     sink.write = [&file](const uint8_t *data, size_t len) {
-        if (file.position() == 0 && !isControllerImage(data, len)) {
-            ESP_LOGE("ControllerOTA", "Downloaded file is not a controller image");
+#if !(defined(GM_GAGGIUINO_TOOLS) && GM_GAGGIUINO_TOOLS)
+        if (file.position() == 0 && data[0] != ESP_IMAGE_HEADER_MAGIC) {
+            ESP_LOGE("ControllerOTA", "Magic header does not start with 0xE9");
             return false;
         }
+#endif
         return file.write(data, len) == len;
     };
     sink.restart = [&file]() {
@@ -75,6 +82,12 @@ bool ControllerOTA::downloadFile(const String &release_url) {
     });
     bool ok = downloader.run() && downloader.received() > 0;
     file.close();
+#if defined(GM_GAGGIUINO_TOOLS) && GM_GAGGIUINO_TOOLS
+    if (ok && !isControllerImage(CONTROLLER_FIRMWARE_PATH)) {
+        ESP_LOGE("ControllerOTA", "Downloaded file is not a controller image");
+        ok = false;
+    }
+#endif
     if (!ok) {
         LittleFS.remove(CONTROLLER_FIRMWARE_PATH);
         return false;
