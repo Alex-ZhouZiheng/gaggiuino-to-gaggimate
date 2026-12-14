@@ -7,10 +7,29 @@
 #include <display/core/Controller.h>
 #include <display/core/PluginManager.h>
 #include <esp_heap_caps.h>
+#include <esp_rom_sys.h>
 
 namespace {
 constexpr const char *LOG_TAG = "GaggiuinoTools";
 MD5Builder uploadHash; // one upload at a time
+
+// The screen's own log, captured for /api/controller-log so it can be read without a USB cable (the screen is powered
+// from J1 in the machine). Arduino logging (ESP_LOGx/log_x in this firmware, the OTA code included) goes through the
+// ROM printf, which also feeds a second output channel; UART0 keeps getting everything. IDF component logs are not
+// captured. The ROM printf can run with the cache off or from an ISR, so the hook only copies into a small
+// internal-RAM ring; a task moves whole lines into the log buffer.
+constexpr uint32_t SCREEN_RING = 4096;
+DRAM_ATTR char screenRing[SCREEN_RING];
+DRAM_ATTR uint32_t screenHead = 0; // bytes ever written; the reader keeps its own count
+DRAM_ATTR portMUX_TYPE screenMux = portMUX_INITIALIZER_UNLOCKED;
+
+void IRAM_ATTR screenPutc(char c) {
+    portENTER_CRITICAL_SAFE(&screenMux);
+    screenRing[screenHead % SCREEN_RING] = c;
+    screenHead++;
+    portEXIT_CRITICAL_SAFE(&screenMux);
+}
+
 } // namespace
 
 void GaggiuinoTools::setup(Controller *ctrl, PluginManager *pm, AsyncWebServer &server) {
@@ -18,10 +37,14 @@ void GaggiuinoTools::setup(Controller *ctrl, PluginManager *pm, AsyncWebServer &
     pluginManager = pm;
     logBuf = static_cast<char *>(heap_caps_malloc(LOG_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     logLock = xSemaphoreCreateMutex();
-    if (logBuf != nullptr && logLock != nullptr)
+    if (logBuf != nullptr && logLock != nullptr) {
         controller->getClientController()->onControllerLog([this](const char *line, size_t length) { appendLog(line, length); });
-    else
+        if (xTaskCreatePinnedToCore(screenLogTask, "ScreenLog", 3072, this, 1, nullptr, 0) == pdPASS) {
+            esp_rom_install_channel_putc(2, screenPutc);
+        }
+    } else {
         ESP_LOGE(LOG_TAG, "No memory for the controller log buffer");
+    }
 
     server.on("/api/controller-log", HTTP_GET, [this](AsyncWebServerRequest *request) { handleLog(request); });
     server.on(
@@ -116,6 +139,45 @@ void GaggiuinoTools::handleLog(AsyncWebServerRequest *request) {
     response->addHeader("X-Log-Lost", lost ? "1" : "0");
     response->addHeader("Cache-Control", "no-store");
     request->send(response);
+}
+
+// Moves complete screen log lines into the shared log, tagged so they stand apart from the controller's.
+void GaggiuinoTools::screenLogTask(void *arg) {
+    auto *self = static_cast<GaggiuinoTools *>(arg);
+    static constexpr const char *PREFIX = "[screen] ";
+    char line[240];
+    size_t len = 0;
+    uint32_t tail = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        portENTER_CRITICAL(&screenMux);
+        const uint32_t head = screenHead;
+        portEXIT_CRITICAL(&screenMux);
+        if (head - tail > SCREEN_RING) { // the writer lapped us: drop what was overwritten
+            tail = head - SCREEN_RING;
+            len = 0;
+        }
+        while (tail != head) {
+            const char c = screenRing[tail % SCREEN_RING];
+            tail++;
+            if (len == 0) {
+                memcpy(line, PREFIX, strlen(PREFIX));
+                len = strlen(PREFIX);
+            }
+            if (c == '\n' || len == sizeof(line)) {
+                while (len > strlen(PREFIX) && (line[len - 1] == '\r'))
+                    len--;
+                if (len > strlen(PREFIX))
+                    self->appendLog(line, len);
+                len = 0;
+                if (c == '\n')
+                    continue;
+                memcpy(line, PREFIX, strlen(PREFIX));
+                len = strlen(PREFIX);
+            }
+            line[len++] = c;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------- update

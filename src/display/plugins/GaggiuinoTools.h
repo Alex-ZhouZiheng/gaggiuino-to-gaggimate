@@ -2,7 +2,8 @@
 #define GAGGIUINOTOOLS_H
 
 // Gaggiuino (STM32 controller on the UART link) maintenance over Wi-Fi, so the controller never needs a USB cable:
-//   GET  /api/controller-log?from=N  controller log lines forwarded over the link (development controller build).
+//   GET  /api/controller-log?from=N  controller log lines forwarded over the link (development controller build),
+//                                    interleaved with the screen's own log lines, which start with "[screen] ".
 //                                    Returns the text from byte N on; X-Log-Next is the N for the next call.
 //   POST /api/controller-ota         raw controller firmware.bin as the request body; streamed to the controller
 //   GET  /api/controller-ota         {"state","sent","total","error"}
@@ -39,6 +40,7 @@ class GaggiuinoTools {
     SemaphoreHandle_t logLock = nullptr;
     void appendLog(const char *line, size_t length);
     void handleLog(AsyncWebServerRequest *request);
+    static void screenLogTask(void *arg);
 
     enum class OtaState { Idle, Receiving, Queued, Sending, Done, Failed };
     volatile OtaState otaState = OtaState::Idle;
