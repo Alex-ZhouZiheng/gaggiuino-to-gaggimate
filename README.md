@@ -82,7 +82,8 @@ The data is in [first-shot.csv](docs/assets/gaggiuino/first-shot.csv).
 | Part | Supported |
 |---|---|
 | Controller | Gaggiuino PCB v3.0 with the plug-in STM32U585 board (Black Pill) |
-| Screen | The 4.3" 800×480 Sunton **ESP32-8048S043C** with capacitive (GT911) touch, **if its chip is not locked**. Screens from an approved Gaggiuino supplier may have flash encryption or secure boot switched on and cannot be converted; the screen flasher checks this before it writes anything. Tested on one unlocked unit. The resistive variant (8048S043R) and other sizes are not supported. |
+| Controller, in theory | Gaggiuino **PCB v4** with the STM32U585 soldered on: same chip as v3.0, so it should work in theory, but it is untested. |
+| Screen | The 4.3" 800×480 Sunton **ESP32-8048S043C** with capacitive (GT911) touch, **if its chip is not locked**. Screens from an approved Gaggiuino supplier may have flash encryption or secure boot switched on and cannot be converted; the screen flasher checks this before it writes anything. Tested on one unlocked unit. The resistive variant (8048S043R), other sizes and the ESP32-P4 screens are not supported. |
 | Harness, sensors | As in Gaggiuino's Gen3 wiring diagram, unchanged |
 
 ### Tested machines
