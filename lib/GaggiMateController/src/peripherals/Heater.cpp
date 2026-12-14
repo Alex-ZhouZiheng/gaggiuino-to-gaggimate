@@ -95,6 +95,13 @@ void Heater::setSetpoint(float setpoint) {
     coffee::Guard lock;
     if (coffee::faults || !std::isfinite(setpoint) || setpoint < 0 || setpoint > MAX_SAFE_TEMP || sensor->isErrorState())
         setpoint = 0;
+    // As upstream: a running autotune owns the boiler, and a setpoint command only records the target the PID resumes
+    // with afterwards. The display sends standby's 0 °C right after the autotune command, which used to cancel the test
+    // without a reply. stop() clears autotuning first, so safe-off and the fault paths still end the test here.
+    if (autotuning && !coffee::faults && commandGeneration == coffee::generation[coffee::Boiler]) {
+        requestedSetpoint = setpoint;
+        return;
+    }
     if (requestedSetpoint != setpoint || !setpoint || commandGeneration != coffee::generation[coffee::Boiler]) {
         commandGeneration = ++coffee::generation[coffee::Boiler];
         requestedSetpoint = setpoint;
