@@ -1,6 +1,10 @@
 <h1 align="center">GaggiMate for Gaggiuino Gen3</h1>
 
 <p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <b>Already built a Gaggiuino Gen3 machine? Run GaggiMate on it.</b><br />
   No new parts. No rewiring. Back up, flash two boards, brew.
 </p>
