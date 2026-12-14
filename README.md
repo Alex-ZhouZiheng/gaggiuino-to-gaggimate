@@ -52,7 +52,7 @@ Step by step, with every button: **[flashing guide](docs/gaggiuino-conversion.md
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/gaggiuino/screens-800x480.png" />
-    <img alt="Three screens of the native 800×480 landscape UI: standby clock; the brew screen at 91.3 °C with boiler and pressure arc gauges, the Blooming Lever profile curve with IN/OUT/TIME metadata, quick temperature and target weight controls and flush/brew actions; a running shot at 8.9 bar with live pressure and flow curves" src="docs/assets/gaggiuino/screens-800x480-light.png" width="860" />
+    <img alt="Three screens of the native 800×480 landscape UI: the standby clock; the brew screen with the boiler gauge showing Heating, the pressure gauge, the Adaptive v3 profile curve, the scale row, 64 px temperature and target weight steppers and Flush/Brew buttons; a running shot at 6.9 bar with time, weight, pressure and flow readouts and live pressure, flow, boiler temperature and cup flow curves" src="docs/assets/gaggiuino/screens-800x480-light.png" width="860" />
   </picture>
 </p>
 
