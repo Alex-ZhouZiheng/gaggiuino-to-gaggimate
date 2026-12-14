@@ -27,6 +27,26 @@ bool ControllerOTA::update(OtaSender *sender, const String &release_url) {
     return transfer(*sender);
 }
 
+// Sanity check on the first chunk, so a wrong asset (an HTML error page, the screen image) is not sent to the
+// controller. The controller verifies the image again before booting it.
+static bool isControllerImage(const uint8_t *data, size_t len) {
+#if defined(GM_GAGGIUINO_TOOLS) && GM_GAGGIUINO_TOOLS
+    // The STM32U585 image is a bare Cortex-M vector table, not an ESP image: initial SP inside SRAM1-3 and a Thumb
+    // reset vector in flash. Same plausibility test as the controller's (lib/Stm32EspCompat/src/GaggiuinoOta.cpp).
+    if (len < 8)
+        return false;
+    auto word = [data](size_t i) {
+        return static_cast<uint32_t>(data[i]) | static_cast<uint32_t>(data[i + 1]) << 8 |
+               static_cast<uint32_t>(data[i + 2]) << 16 | static_cast<uint32_t>(data[i + 3]) << 24;
+    };
+    const uint32_t sp = word(0), reset = word(4);
+    return sp >= 0x20000000u && sp <= 0x200C0000u && (sp & 7) == 0 && (reset & 1) && reset >= 0x08000000u &&
+           reset < 0x08200000u;
+#else
+    return len > 0 && data[0] == ESP_IMAGE_HEADER_MAGIC;
+#endif
+}
+
 bool ControllerOTA::downloadFile(const String &release_url) {
     File file = LittleFS.open(CONTROLLER_FIRMWARE_PATH, FILE_WRITE, true);
     if (!file) {
@@ -35,8 +55,8 @@ bool ControllerOTA::downloadFile(const String &release_url) {
     }
     DownloadSink sink;
     sink.write = [&file](const uint8_t *data, size_t len) {
-        if (file.position() == 0 && data[0] != ESP_IMAGE_HEADER_MAGIC) {
-            ESP_LOGE("ControllerOTA", "Magic header does not start with 0xE9");
+        if (file.position() == 0 && !isControllerImage(data, len)) {
+            ESP_LOGE("ControllerOTA", "Downloaded file is not a controller image");
             return false;
         }
         return file.write(data, len) == len;
