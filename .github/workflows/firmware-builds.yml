@@ -76,3 +76,14 @@ jobs:
         run: scripts/build_webui.sh
       - name: Build firmware
         run: pio run -e "${{ matrix.environment }}"
+      - name: Simulator theme and touch tests
+        if: matrix.platform == 'native'
+        run: |
+          python3 test/test_sunton_theme.py
+          python3 test/test_sunton_touch.py
+          bash test/sunton_rgb/run.sh
+      - name: RGB scanout stays out of flash
+        if: startsWith(matrix.environment, 'display-sunton8048')
+        run: |
+          pip install pyelftools==0.33
+          python3 test/sunton_rgb/check_elf.py ".pio/build/${{ matrix.environment }}/firmware.elf"

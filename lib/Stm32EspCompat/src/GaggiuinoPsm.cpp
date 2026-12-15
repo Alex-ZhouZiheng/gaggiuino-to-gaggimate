@@ -163,7 +163,7 @@ void GaggiuinoPsm::edge() {
         }
         TIM2->CCER = TIM_CCER_CC2E;
         MODIFY_REG(GPIOA->MODER, 3u << 2, 2u << 2);
-        TIM2->CR1 |= TIM_CR1_CEN;
+        TIM2->CR1 |= TIM_CR1_CEN; // invariant-ok: mains-write-guard faults and generation are checked at the top of this ISR, before the Guard
         DIAG(++stats.fired);
     }
     // UNVERIFIED: qualify EXTI service latency, PA0 phase and pulse width on this board with isolated loads.

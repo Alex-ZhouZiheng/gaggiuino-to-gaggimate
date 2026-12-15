@@ -106,9 +106,10 @@ The controller switches 230 V: the boiler SSR on PA15, the pump triac gate on PA
 requests that break these rules are not merged, whatever they fix:
 
 - Never weaken safe-off, the output interlock or the watchdog to make something work.
-- Every write to a mains output goes through `coffee::Guard` and checks the fault latch and that actuator's
-  generation. Never write those pins any other way.
-- No blocking calls on control paths: no `Serial.write`, no waiting mutexes, no `delay` inside a `Guard`.
+- `scripts/check_invariants.py` passes. It runs before every build and checks, among others, that mains writes sit inside
+  `coffee::Guard` behind the fault and generation checks, and that nothing blocks there. A line that needs an exception
+  carries `// invariant-ok: <rule> <reason>`.
+- No waiting mutexes or long loops on a control path (the heater, pump, sensor and supervisor tasks).
 - Don't guess hardware facts (pins, polarities, chips, timings, calibration). Measure them, cite the source, or mark
   them `// UNVERIFIED:`.
 - A change that affects output behaviour says how it was tested: bench without mains, a lamp as dummy load, or on a

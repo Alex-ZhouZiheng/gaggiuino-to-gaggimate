@@ -21,6 +21,8 @@ class SdlDriver : public Driver {
 
     // Driven from the simulator main loop (main thread).
     void pumpAndRender(); // poll SDL events + present the LVGL framebuffer
+    // Scripted touch for headless tests (`--touch`): overrides the mouse from then on.
+    void setPointer(int x, int y, bool pressed);
     bool shouldQuit() const;
     void screenshot(const char *path); // writes a BMP of the current frame
 

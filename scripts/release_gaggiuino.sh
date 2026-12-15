@@ -28,6 +28,11 @@ cd "$(git rev-parse --show-toplevel)"
 [[ "$(git describe --tags --exact-match --match 'v*' HEAD 2>/dev/null)" == "$tag" ]] ||
     { echo "HEAD is not tagged $tag" >&2; exit 1; }
 
+# embed_webui_pre.py stubs a missing bundle with one byte, and a screen flashed with that has no web UI.
+webui=src/display/webassets/web_ui.bin
+(( $(stat -c %s "$webui" 2>/dev/null || echo 0) > 100000 )) ||
+    { echo "$webui is missing or a stub: run scripts/build_webui.sh" >&2; exit 1; }
+
 for env in controller-gaggiuino controller-gaggiuino-dev display-sunton8048-gaggiuino; do
     pio run -e "$env"
 done

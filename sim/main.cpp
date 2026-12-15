@@ -10,6 +10,7 @@
 #include <cstring>
 #include <display/core/Controller.h>
 #include <display/plugins/ShotHistoryPlugin.h>
+#include <vector>
 
 // The generated UI event handlers reference this global (see main.h on device).
 Controller controller;
@@ -18,6 +19,12 @@ int main(int argc, char **argv) {
     // Optional: `--screenshot <path> [delayMs]` renders for a bit, saves a BMP, exits.
     const char *shotPath = nullptr;
     unsigned long shotDelayMs = 4000;
+    // `--touch x,y,at,hold` (repeatable): press panel pixel x,y at `at` ms after start for `hold` ms. Headless tests.
+    struct Touch {
+        int x, y;
+        unsigned long at, hold;
+    };
+    std::vector<Touch> touches;
     bool apMode = false; // `--ap`: no Wi-Fi credentials, so setupWifi() falls back to the access point
 #ifdef GM_UI_LANDSCAPE_8048
     const char *initScreen = nullptr;
@@ -31,6 +38,11 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--ap") == 0)
             apMode = true;
+        if (strcmp(argv[i], "--touch") == 0 && i + 1 < argc) {
+            Touch t{};
+            if (sscanf(argv[++i], "%d,%d,%lu,%lu", &t.x, &t.y, &t.at, &t.hold) == 4)
+                touches.push_back(t);
+        }
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             shotPath = argv[++i];
             if (i + 1 < argc)
@@ -98,6 +110,12 @@ int main(int argc, char **argv) {
                 lastShotSample = millis();
                 ShotHistory.record();
             }
+        }
+
+        for (const Touch &t : touches) {
+            const unsigned long now = millis() - start;
+            if (now >= t.at && now < t.at + t.hold + 200) // the extra 200 ms lets LVGL read the release
+                drv->setPointer(t.x, t.y, now < t.at + t.hold);
         }
 
         if (ui) {

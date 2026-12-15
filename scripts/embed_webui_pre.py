@@ -12,6 +12,7 @@
 # real bundle.
 #
 import os
+import re
 import subprocess
 import sys
 
@@ -32,5 +33,16 @@ if not os.path.isfile(manifest):
 # web_ui_blob.S only .incbin's web_ui.bin; without this, a rebuilt bundle updates
 # the manifest (recompiled) but not the assembled blob (stale .S.o).
 if os.path.isfile(blob_bin):
+    # The stub holds an absolute path. After the checkout moves it still names the old place, and the build embeds
+    # whatever bundle is left there.
+    blob_asm = os.path.join(out_dir, "web_ui_blob.S")
+    with open(blob_asm) as f:
+        asm = f.read()
+    fixed = re.sub(r'(\.incbin ")[^"]*(")', lambda m: m.group(1) + blob_bin.replace("\\", "/") + m.group(2), asm)
+    if fixed != asm:
+        print("embed_webui_pre: web_ui_blob.S pointed outside this checkout, corrected")
+        with open(blob_asm, "w") as f:
+            f.write(fixed)
+
     blob_obj = os.path.join(env.subst("$BUILD_DIR"), "src", "display", "webassets", "web_ui_blob.S.o")
     env.Depends(blob_obj, blob_bin)  # noqa: F821

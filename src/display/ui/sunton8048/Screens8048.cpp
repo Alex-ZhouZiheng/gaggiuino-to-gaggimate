@@ -226,10 +226,10 @@ void Sunton8048UI::buildWelcomeScreen() {
     // Right: QR code
     lv_obj_t *right = ui8048::makeFlexCol(welcomeScreen, 316, SCREEN_H, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, 14);
     welcomeQrBox = ui8048::makeBox(right, 222, 222);
-    lv_obj_set_style_bg_color(welcomeQrBox, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(welcomeQrBox, lv_color_hex(0xFFFFFF), 0); // invariant-ok: ui-theme-color QR codes scan only dark-on-white
     lv_obj_set_style_bg_opa(welcomeQrBox, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(welcomeQrBox, 10, 0);
-    welcomeQr = lv_qrcode_create(welcomeQrBox, 198, lv_color_hex(0x11100F), lv_color_hex(0xFFFFFF));
+    welcomeQr = lv_qrcode_create(welcomeQrBox, 198, lv_color_hex(0x11100F), lv_color_hex(0xFFFFFF)); // invariant-ok: ui-theme-color QR codes scan only dark-on-white
     lv_obj_center(welcomeQr);
     welcomeQrCaption = ui8048::makeLabel(right, "GaggiMate", &font_num_12, pal.fg2);
 }
@@ -1256,10 +1256,10 @@ void Sunton8048UI::buildInfoPage(lv_obj_t *parent) {
 
     lv_obj_t *right = ui8048::makeFlexCol(infoPage, 288, CONTENT_H, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, 14);
     infoQrBox = ui8048::makeBox(right, 204, 204);
-    lv_obj_set_style_bg_color(infoQrBox, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(infoQrBox, lv_color_hex(0xFFFFFF), 0); // invariant-ok: ui-theme-color QR codes scan only dark-on-white
     lv_obj_set_style_bg_opa(infoQrBox, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(infoQrBox, 10, 0);
-    infoQr = lv_qrcode_create(infoQrBox, 180, lv_color_hex(0x11100F), lv_color_hex(0xFFFFFF));
+    infoQr = lv_qrcode_create(infoQrBox, 180, lv_color_hex(0x11100F), lv_color_hex(0xFFFFFF)); // invariant-ok: ui-theme-color QR codes scan only dark-on-white
     lv_obj_center(infoQr);
     infoQrCaption = ui8048::makeLabel(right, "", &font_num_12, pal.fg2);
 }
@@ -1271,7 +1271,7 @@ void Sunton8048UI::buildConfirmModal(lv_obj_t *parent) {
     confirmBackdrop = ui8048::makeBox(parent, SCREEN_W, SCREEN_H);
     lv_obj_add_flag(confirmBackdrop, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(confirmBackdrop, 0, 0);
-    lv_obj_set_style_bg_color(confirmBackdrop, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(confirmBackdrop, lv_color_hex(0x000000), 0); // invariant-ok: ui-theme-color black scrim behind a modal in both themes
     lv_obj_set_style_bg_opa(confirmBackdrop, LV_OPA_70, 0);
     lv_obj_add_flag(confirmBackdrop, LV_OBJ_FLAG_HIDDEN);
 
@@ -1317,7 +1317,7 @@ void Sunton8048UI::buildActionModal(lv_obj_t *parent) {
     actionBackdrop = ui8048::makeBox(parent, SCREEN_W, SCREEN_H);
     lv_obj_add_flag(actionBackdrop, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(actionBackdrop, 0, 0);
-    lv_obj_set_style_bg_color(actionBackdrop, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(actionBackdrop, lv_color_hex(0x000000), 0); // invariant-ok: ui-theme-color black scrim behind a modal in both themes
     lv_obj_set_style_bg_opa(actionBackdrop, LV_OPA_70, 0);
     lv_obj_add_flag(actionBackdrop, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(
@@ -1367,7 +1367,7 @@ void Sunton8048UI::buildTempModal(lv_obj_t *parent) {
     tempBackdrop = ui8048::makeBox(parent, SCREEN_W, SCREEN_H);
     lv_obj_add_flag(tempBackdrop, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(tempBackdrop, 0, 0);
-    lv_obj_set_style_bg_color(tempBackdrop, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(tempBackdrop, lv_color_hex(0x000000), 0); // invariant-ok: ui-theme-color black scrim behind a modal in both themes
     lv_obj_set_style_bg_opa(tempBackdrop, LV_OPA_70, 0);
     lv_obj_add_flag(tempBackdrop, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(

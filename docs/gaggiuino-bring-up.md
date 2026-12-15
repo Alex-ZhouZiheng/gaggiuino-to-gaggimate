@@ -25,38 +25,6 @@ The startup object defines weak exception aliases in the same object as its vect
 
 The display sends its saved pressure scale on connection, including the generic 16 bar default. The current frame cannot distinguish deliberate 16 bar calibration from that default. The Gaggiuino build ignores exactly 16, starts at 12 and accepts other finite positive calibration values through 20 bar. Validate deliberate changes against a gauge. Closed-loop pressure commands are bounded by the selected scale and the pressure controller's 15 bar ceiling. The 12 mL/s flow ceiling is a commissioning limit. An absent ADC at startup leaves manual power available. A responsive ADC reporting a fault and an ADC task that stops executing have different consequences. A stalled task also trips supervision.
 
-## Software verification
-
-PlatformIO builds used the project's selected frameworks and dependencies in an external workspace. Flash and static RAM below are PlatformIO's byte counts.
-
-| Environment | Result | Flash | Static RAM |
-| --- | --- | ---: | ---: |
-| controller-gaggiuino | Passed | 139,781 | 32,785 |
-| controller | Passed | 735,313 | 61,812 |
-| display-sunton8048 | Passed | 3,961,449 | 95,396 |
-| display-sim-8048 | Passed | Host executable | 858,824 bytes data + BSS |
-| controller-gaggiuino-dev | Passed | 164,581 | 36,569 |
-
-GNU size reports 3,514,416 bytes of text, 833,360 bytes of data and 25,464 bytes of BSS for the simulator. The Sunton link was repeated in its own build directory after PlatformIO removed a shared temporary build directory during a parallel run. The isolated build completed. The simulator linker emitted a GNU-stack warning for its embedded web assembly object.
-
-The service ELF was checked with the installed GNU Arm nm and objdump tools.
-
-- Exception vector entries 2 through 6 (NMI, HardFault, MemManage, BusFault and UsageFault) each contain Thumb address 0x08009ef9. Each wrapper symbol resolves to the common emergency entry at 0x08009ef8.
-- The first function called by setup is gm_outputs_off. The next is IWatchdog::begin after reading RCC reset flags. The option receipt is at 0x2000800c, outside cleared BSS and before the heap.
-- All 12 branch sites for millisecond delay target __wrap_delay. The core delay symbol is absent. The service image also has no SerialUSB symbol.
-- TIM2 and TIM5 interrupt vectors resolve to Default_Handler at 0x08013038. The timer-base loads in executable code are confined to GaggiuinoPsm::begin, edge, poll and coffee::gateOff. The ELF contains no Arduino HardwareTimer methods, HAL timer-start routines or banoz PSM symbols.
-
-Temporary host harnesses exercised the implementation against simulated registers, a clock and task primitives. All passed.
-
-- PSM qualification, timer rollover, both dividers, both widths, early ringing, non-extension, stop, missing and late edges, and rejection of an old generation across all four frequencies.
-- A paused maximum-duty computation resumed after zero and after fresh manual demand. Late PID, tune and valve commits were rejected at generation changes. Invalid pump and closed-loop commands were rejected while fresh manual power remained usable.
-- Scoped option programming, readback mismatch, OBL reset-loop prevention, missing receipt, and program/unlock failure.
-- All five individual task heartbeat gaps, unsigned tick rollover and a stalled boot phase.
-- Armed and running timer deletion, including self-delete, rearm, stop, callback completion and unknown handles.
-- Deferred mixed-type formatting with a transient source string and boot-held, bouncing and two-sample switch transitions.
-
-The remaining acceptance work is the isolated electrical and fault-injection bench sequence above.
-
 ## Wireless maintenance
 
 Once the controller sits in the machine there is no USB host. Everything below goes over Wi-Fi to the display, which
@@ -113,48 +81,3 @@ The boards were installed in a Gaggia Classic Pro (230 V, 50 Hz) on the original
 | Espresso | Upstream profile "Adaptive v3": 35.8 g in 44.7 s, ended on the scale target. The 8.6 bar extraction target held at 8.2–8.9 bar for 26 s. Boiler 92.8 °C at the start, 86.0 °C lowest during the shot. |
 | Wireless maintenance | Controller update of 174 KB in about 7 s; bank swap, trial and confirmation at 60 s. A test image that faults 15 s after boot (`-DGM_OTA_CRASH_TEST`) rolled back to the previous image by itself. |
 | Faults | No controller fault or reset during the session apart from deliberate power cycles. |
-
-## Files changed
-
-Paths under `lib/GaggiMateController/src/peripherals/` are abbreviated below. This list describes the controller-fix edits on top of the existing port.
-
-| File | Purpose |
-| --- | --- |
-| platformio.ini | Select service/development logging, reserve timers, exclude PSM on STM32 and bind fault and task-creation symbols. |
-| src/controller/main.cpp | Sequence early-off, IWDG, options, supervisor and control tasks. |
-| lib/Stm32EspCompat/src/GaggiuinoPins.h | Define Gaggiuino actuator mappings and direct boiler-off. |
-| lib/Stm32EspCompat/src/GaggiuinoSafety.h | Declare the interrupt guard, fault mask, generations and supervision API. |
-| lib/Stm32EspCompat/src/GaggiuinoSafety.cpp | Implement register-level safe-off, option verification, exception reset and supervision. |
-| lib/Stm32EspCompat/src/GaggiuinoPsm.h | Define initialized PSM state and command interfaces. |
-| lib/Stm32EspCompat/src/GaggiuinoPsm.cpp | Qualify captured edges and produce hardware-bounded pump pulses. |
-| lib/Stm32EspCompat/src/GaggiuinoLog.h | Capture typed log arguments and transient strings for deferred formatting. |
-| lib/Stm32EspCompat/src/GaggiuinoBenchDiag.h | Development build: RAM snapshot at 0x200BF000 readable over DFU. |
-| lib/Stm32EspCompat/src/GaggiuinoOta.h, GaggiuinoOta.cpp | Dual-bank controller update: inactive-bank writes, MD5 and vector checks, SWAP_BANK handoff, trial and rollback. |
-| lib/Stm32EspCompat/src/Update.h | ESP32 Update API on the U585, backed by GaggiuinoOta. |
-| lib/NanoPbComm/src/uart/UartTransport.* | Add `CHANNEL_LOG` and the non-blocking `trySendOn`. |
-| lib/NanoPbComm/src/GaggiMateServer.h, GaggiMateClient.* | Send controller log lines; receive them on the display. |
-| src/display/plugins/GaggiuinoTools.* | Display routes for the controller log, controller update and display update (GM_GAGGIUINO_TOOLS). |
-| scripts/gaggiuino_tools.py | Host tool: follow the controller log, push controller or display firmware. |
-| lib/Stm32EspCompat/src/EspCompat.cpp | Implement lossy logging, safe restart/task failure, delay wrapping and timer lifetime checks. |
-| lib/Stm32EspCompat/src/gm_esp_compat.h | Route HAL failures and development log macros, remove the old PSM interrupt overload. |
-| lib/Stm32EspCompat/src/esp_timer.h | Document callback argument and handle lifetime. |
-| lib/Stm32EspCompat/src/freertos/FreeRTOS.h | Document the unreliable legacy delay-until return. |
-| lib/GaggiMateController/src/ControllerConfig.h | Use shared board constants for the actuators and zero-cross input. |
-| lib/GaggiMateController/src/GaggiMateController.h | Declare reason-aware Gaggiuino shutdown. |
-| lib/GaggiMateController/src/GaggiMateController.cpp | Guard command admission, fault recovery, boot progress and service-console access. |
-| ADSAdc.h | Select the chip type, volts per count and bus clock. |
-| ADSAdc.cpp | Configure fixed-channel continuous conversion and report reads, faults and ADC heartbeat. |
-| PressureSensor.h | Define the Gaggiuino board scale and validity interface. |
-| PressureSensor.cpp | Implement calibrated counts, voltage limits and synchronized freshness/calibration changes. |
-| DimmedPump.h | Select the driver and declare pump demand and published telemetry. |
-| DimmedPump.cpp | Authorize pump modes, isolate controller calculations and guard final duty publication. |
-| Heater.h | Declare pending PID/tune configuration and generation state. |
-| Heater.cpp | Guard boiler output, run owner-task changes and supervise autotune waits. |
-| TemperatureSensor.h | Expose a raw safety-temperature read on STM32. |
-| Max31855Thermocouple.h | Store fresh raw and filtered temperature state. |
-| Max31855Thermocouple.cpp | Validate acquisition, invalidate heat commands and report thermal progress. |
-| SimpleRelay.cpp | Guard PC13 setup and writes. |
-| DigitalInput.h | Track whether a boot-held input has been released. |
-| DigitalInput.cpp | Confirm two samples and suppress a boot-held press. |
-| HardwareScale.cpp | Advance boot progress on completed warm-up and initial tare samples. |
-| docs/gaggiuino-bring-up.md | Record implementation decisions, software verification and isolated bench acceptance. |

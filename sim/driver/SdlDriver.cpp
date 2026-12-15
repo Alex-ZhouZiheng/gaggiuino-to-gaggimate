@@ -56,6 +56,12 @@ static void mouse_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     data->state = s_mousePressed ? LV_INDEV_STATE_PR : LV_INDEV_STATE_REL;
 }
 
+void SdlDriver::setPointer(int x, int y, bool pressed) {
+    s_mouseX = x;
+    s_mouseY = y;
+    s_mousePressed = pressed;
+}
+
 void SdlDriver::init() {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());

@@ -1,6 +1,24 @@
 on: [push, pull_request]
 
 jobs:
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Safety and UI invariants
+        run: python3 scripts/check_invariants.py
+      - name: Python tests
+        run: |
+          python3 test/test_check_invariants.py
+          PYTHONPATH=. python3 test/test_gaggiuino_control_log.py
+          PYTHONPATH=. python3 test/test_gaggiuino_selftest.py
+      - name: Host unit tests
+        run: |
+          pip install platformio
+          pio test -e native
   test:
     runs-on: ubuntu-latest
     steps:
