@@ -227,6 +227,11 @@ void Heater::loopPid() {
     bool pidUpdated = simplePid->update();
 
     if (pidUpdated) {
+#ifdef ARDUINO_ARCH_STM32
+        // The PID keeps running underneath, so its integral and derivative are current when it takes over inside the band.
+        if (setpoint >= STEAM_MIN_SETPOINT && temperature < setpoint - STEAM_FULL_POWER_BAND)
+            output = TUNER_OUTPUT_SPAN;
+#endif
         plot(output, 1.0f, 1);
     }
 }

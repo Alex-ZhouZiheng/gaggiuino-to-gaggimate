@@ -18,6 +18,14 @@ constexpr float PROFILE_STEP = 0.1f;
 constexpr float PROFILE_MIN_RANGE = 10.0f;
 constexpr uint32_t ZOOM_ANIM_MS = 400;
 constexpr int32_t ZOOM_ANIM_STEPS = 1000;
+// The shot chart has two scales, as fractions of its height: bar from 0 up to
+// BAR_AREA_TOP, and a temperature strip with its own ticks above TEMP_BAND_BOTTOM.
+// They overlap at the top only: on the default 12 bar axis the strip starts just above 10 bar.
+constexpr float BAR_AREA_TOP = 0.92f;
+constexpr float TEMP_BAND_BOTTOM = 0.78f;
+constexpr float TEMP_BAND_MIN = 80.0f;
+constexpr float TEMP_BAND_MAX = 100.0f;
+constexpr lv_coord_t SHOT_PAD_LEFT = 32; // room for "100"
 
 float applyEasing(float t, TransitionType type) {
     if (t <= 0.0f)
@@ -45,6 +53,12 @@ lv_coord_t scaleY(float value, float maxVal) {
     return static_cast<lv_coord_t>(LV_CLAMP(0, s, CHART_SCALE));
 }
 
+// Temperatures outside the strip sit on its edge; the end label keeps the real value.
+lv_coord_t scaleTempY(float celsius) {
+    const float t = (celsius - TEMP_BAND_MIN) / (TEMP_BAND_MAX - TEMP_BAND_MIN);
+    return scaleY(TEMP_BAND_BOTTOM + LV_CLAMP(0.0f, t, 1.0f) * (1.0f - TEMP_BAND_BOTTOM), 1.0f);
+}
+
 float growRange(float range, float value, float step) {
     while (value > range)
         range += step;
@@ -68,7 +82,8 @@ void styleBaseChart(lv_obj_t *chart, uint16_t pointCnt) {
     lv_obj_set_style_size(chart, 0, LV_PART_INDICATOR);
 }
 
-void drawAxisAndGrid(lv_obj_t *chart, lv_draw_ctx_t *drawCtx, const Palette &pal, float yRange) {
+void drawAxisAndGrid(lv_obj_t *chart, lv_draw_ctx_t *drawCtx, const Palette &pal, float yRange,
+                     float areaTop = 1.0f, bool tempStrip = false) {
     lv_area_t content;
     lv_obj_get_content_coords(chart, &content);
     const lv_coord_t h = lv_area_get_height(&content);
@@ -87,19 +102,30 @@ void drawAxisAndGrid(lv_obj_t *chart, lv_draw_ctx_t *drawCtx, const Palette &pal
     lbl.color = lv_color_hex(pal.fg2);
     lbl.opa = LV_OPA_COVER;
 
-    const float step = yRange > 12.0f ? 4.0f : 3.0f;
-    char buf[8];
-    for (float v = 0.0f; v <= yRange + 0.01f; v += step) {
-        const float ratio = v / yRange;
+    const lv_coord_t padLeft = lv_obj_get_style_pad_left(chart, LV_PART_MAIN);
+    auto tick = [&](float ratio, float value) {
         const lv_coord_t y = content.y2 - static_cast<lv_coord_t>(lroundf(ratio * h));
         const lv_point_t p1 = {content.x1, y};
         const lv_point_t p2 = {content.x2, y};
         lv_draw_line(drawCtx, &grid, &p1, &p2);
 
-        snprintf(buf, sizeof(buf), "%d", static_cast<int>(lroundf(v)));
-        const lv_area_t ta = {static_cast<lv_coord_t>(content.x1 - PAD_LEFT), static_cast<lv_coord_t>(y - 8),
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d", static_cast<int>(lroundf(value)));
+        const lv_area_t ta = {static_cast<lv_coord_t>(content.x1 - padLeft), static_cast<lv_coord_t>(y - 8),
                               static_cast<lv_coord_t>(content.x1 - 6), static_cast<lv_coord_t>(y + 9)};
         lv_draw_label(drawCtx, &lbl, &ta, buf, nullptr);
+    };
+    const float step = yRange > 12.0f ? 4.0f : 3.0f;
+    for (float v = 0.0f; v <= yRange + 0.01f; v += step) {
+        const float ratio = v / yRange * areaTop;
+        // A grown axis can put a bar tick on top of the strip's lower tick
+        if (!tempStrip || fabsf(ratio - TEMP_BAND_BOTTOM) * h >= 16.0f)
+            tick(ratio, v);
+    }
+    if (tempStrip) {
+        lbl.color = lv_color_hex(pal.temp);
+        tick(TEMP_BAND_BOTTOM, TEMP_BAND_MIN);
+        tick(1.0f, TEMP_BAND_MAX);
     }
 }
 
@@ -353,6 +379,7 @@ void ShotChart8048::create(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, const P
     styleBaseChart(chart, SHOT_CHART_POINTS);
     lv_obj_set_size(chart, w, h);
 
+    lv_obj_set_style_pad_left(chart, SHOT_PAD_LEFT, LV_PART_MAIN);
     lv_obj_set_style_pad_right(chart, 88, LV_PART_MAIN);
     for (int s = 0; s < SER_COUNT; s++) {
         series[s] = lv_chart_add_series(chart, lv_color_hex(pal.fg), LV_CHART_AXIS_PRIMARY_Y);
@@ -379,7 +406,7 @@ void ShotChart8048::applyTheme(const Palette &palette) {
     pal = palette;
     if (chart == nullptr)
         return;
-    const uint32_t colors[SER_COUNT] = {pal.press, pal.flow, pal.press, pal.temp, pal.fg2, pal.out, pal.fg2};
+    const uint32_t colors[SER_COUNT] = {pal.flow, pal.press, pal.temp, pal.temp, pal.out, pal.fg2, pal.press};
     for (int s = 0; s < SER_COUNT; s++)
         lv_chart_set_series_color(chart, series[s], lv_color_hex(colors[s]));
     lv_chart_refresh(chart);
@@ -420,12 +447,12 @@ void ShotChart8048::pushSample(float pressure, float targetPressure, float flow,
     dst.values[SER_TARGET_PRESSURE] = targetPressure > 0.0f ? targetPressure : NAN;
     dst.values[SER_FLOW] = flow;
     dst.values[SER_PRESSURE] = pressure;
-    dst.values[SER_TEMP] = temp / 10.0f;
-    dst.values[SER_TARGET_TEMP] = targetTemp / 10.0f;
+    dst.values[SER_TEMP] = temp;
+    dst.values[SER_TARGET_TEMP] = targetTemp;
     dst.values[SER_WEIGHT_FLOW] = weightFlow;
     dst.values[SER_WEIGHT] = weight / 10.0f;
     for (int s = 0; s < SER_COUNT; s++) {
-        if (std::isfinite(dst.values[s]))
+        if (s != SER_TEMP && s != SER_TARGET_TEMP && std::isfinite(dst.values[s]))
             yRange = growRange(yRange, dst.values[s], 3.0f);
     }
     dst.phaseStart = pendingPhase;
@@ -492,7 +519,10 @@ void ShotChart8048::render() {
         const Sample &sm = history[(historyStart + pick) % SHOT_HISTORY_POINTS];
         for (int s = 0; s < SER_COUNT; s++) {
             const bool missing = skippedGap[s] || !std::isfinite(sm.values[s]);
-            points[s][j] = missing ? LV_CHART_POINT_NONE : scaleY(sm.values[s], yRange);
+            const bool temperature = s == SER_TEMP || s == SER_TARGET_TEMP;
+            points[s][j] = missing       ? LV_CHART_POINT_NONE
+                           : temperature ? scaleTempY(sm.values[s])
+                                         : scaleY(sm.values[s] * BAR_AREA_TOP, yRange);
         }
     }
     pointCount = static_cast<uint16_t>(count);
@@ -505,7 +535,7 @@ void ShotChart8048::bgDrawCb(lv_event_t *e) {
         return;
     lv_obj_t *chart = lv_event_get_target(e);
     lv_draw_ctx_t *drawCtx = lv_event_get_draw_ctx(e);
-    drawAxisAndGrid(chart, drawCtx, self->pal, self->yRange);
+    drawAxisAndGrid(chart, drawCtx, self->pal, self->yRange, BAR_AREA_TOP, true);
 
     lv_area_t content;
     lv_obj_get_content_coords(chart, &content);
@@ -539,13 +569,13 @@ void ShotChart8048::formatEndLabel(int series, float value, char *buf, size_t le
         snprintf(buf, len, "%.1f ml/s", value);
         break;
     case SER_TEMP:
-        snprintf(buf, len, "%.1f °C", value * 10.0f); // stored /10 to share the bar axis
+        snprintf(buf, len, "%.1f °C", value);
         break;
     case SER_WEIGHT_FLOW:
         snprintf(buf, len, "%.1f g/s", value);
         break;
     case SER_WEIGHT:
-        snprintf(buf, len, "%.1f g", value * 10.0f);
+        snprintf(buf, len, "%.1f g", value * 10.0f); // stored /10 to share the bar axis
         break;
     default:
         snprintf(buf, len, "%.1f", value);
@@ -621,12 +651,13 @@ void ShotChart8048::partDrawCb(lv_event_t *e) {
 
     if (lv_event_get_code(e) == LV_EVENT_DRAW_PART_BEGIN) {
         if (idx == SER_TARGET_PRESSURE || idx == SER_TARGET_TEMP) {
-            const bool temperature = idx == SER_TARGET_TEMP;
-            dsc->line_dsc->width = temperature ? 2 : 1;
-            dsc->line_dsc->dash_width = temperature ? 0 : 4;
-            dsc->line_dsc->dash_gap = temperature ? 0 : 4;
-            // Each sample interval spans about five pixels, including sloping targets.
-            dsc->line_dsc->opa = temperature ? (dsc->id % 2 ? LV_OPA_TRANSP : LV_OPA_90) : LV_OPA_40;
+            dsc->line_dsc->width = 2;
+            dsc->line_dsc->dash_width = 0;
+            dsc->line_dsc->dash_gap = 0;
+            // LVGL only dashes level lines, so dash by sample interval (about five pixels) to cover
+            // sloping targets. Pressure gets the longer dash.
+            const bool gap = idx == SER_TARGET_PRESSURE ? dsc->id % 3 == 2 : dsc->id % 2 == 1;
+            dsc->line_dsc->opa = gap ? LV_OPA_TRANSP : LV_OPA_90;
         } else {
             dsc->line_dsc->width = idx == SER_PRESSURE ? 3 : 2;
             dsc->line_dsc->dash_width = 0;

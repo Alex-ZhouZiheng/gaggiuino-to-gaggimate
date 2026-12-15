@@ -93,7 +93,7 @@ lv_obj_t *makeStepButton(lv_obj_t *parent, const char *symbol, const ui8048::Pal
 
 // Line colour for each shot-chart legend entry, in the order buildStatusPage creates them.
 uint32_t legendColor(int i, const ui8048::Palette &pal) {
-    const uint32_t colors[] = {pal.press, pal.temp, pal.fg2, pal.flow, pal.out, pal.fg2};
+    const uint32_t colors[] = {pal.press, pal.temp, pal.temp, pal.flow, pal.out, pal.fg2, pal.press};
     return colors[i];
 }
 
@@ -754,19 +754,22 @@ void Sunton8048UI::buildStatusPage(lv_obj_t *parent) {
     lv_obj_set_style_pad_hor(bot, 24, 0);
 
     lv_obj_t *legend = ui8048::makeBox(bot, 460, 60);
-    lv_obj_set_flex_flow(legend, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_flex_align(legend, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(legend, 8, 0);
     struct LegendDef {
         const char *text;
         bool dashed;
+        lv_coord_t x;
+        lv_coord_t y;
+        lv_coord_t w;
     };
-    // Order fills rows first: Pressure, Boiler, Target / Water flow, Cup flow, Weight
+    // Fixed cells keep each target under its measured trace when the scale entries are hidden
     const LegendDef defs[STATUS_LEGEND_COUNT] = {
-        {"Pressure", false}, {"Boiler", false}, {"Target --", true}, {"Water flow", false}, {"Cup flow", false}, {"Weight", false},
+        {"Pressure", false, 0, 0, 104},     {"Boiler", false, 104, 0, 142}, {"Target T --", true, 104, 32, 142},
+        {"Water flow", false, 246, 0, 112}, {"Cup flow", false, 358, 0, 102}, {"Weight", false, 246, 32, 112},
+        {"Target P", true, 0, 32, 104},
     };
     for (int i = 0; i < STATUS_LEGEND_COUNT; i++) {
-        statusLegendItems[i] = ui8048::makeFlexRow(legend, 150, 24, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, 8);
+        statusLegendItems[i] = ui8048::makeFlexRow(legend, defs[i].w, 24, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, 8);
+        lv_obj_set_pos(statusLegendItems[i], defs[i].x, defs[i].y);
         lv_obj_t *mark = ui8048::makeFlexRow(statusLegendItems[i], 20, 3, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, 3);
         const int segs = defs[i].dashed ? 3 : 1;
         for (int k = 0; k < segs; k++) {
@@ -2113,7 +2116,7 @@ void Sunton8048UI::updateStatusPage() {
 
         // Legend: target temperature text, scale traces only when a scale reports
         char tgtTemp[24];
-        snprintf(tgtTemp, sizeof(tgtTemp), "Target %.0f °C", profileManager->getSelectedProfile().temperature);
+        snprintf(tgtTemp, sizeof(tgtTemp), "Target T %.0f °C", profileManager->getSelectedProfile().temperature);
         ui8048::setTextIfChanged(statusLegendTexts[2], tgtTemp);
         const bool scaleTraces = controller->isScaleSourceHealthy(controller->getEffectiveScaleSource());
         for (int i : {4, 5}) {

@@ -356,8 +356,8 @@ class Sunton8048UI {
     lv_obj_t *statusStatFlowUnit = nullptr;
     lv_obj_t *statusStatFlowBar = nullptr;
     ui8048::ShotChart8048 statusShotChart;
-    // Legend under the shot chart: pressure, boiler, target temp, water flow, cup flow, weight
-    static constexpr int STATUS_LEGEND_COUNT = 6;
+    // Legend under the shot chart: pressure, boiler, target temp, water flow, cup flow, weight, target pressure
+    static constexpr int STATUS_LEGEND_COUNT = 7;
     lv_obj_t *statusLegendItems[STATUS_LEGEND_COUNT] = {};
     lv_obj_t *statusLegendTexts[STATUS_LEGEND_COUNT] = {};
     std::vector<lv_obj_t *> statusLegendMarks[STATUS_LEGEND_COUNT];

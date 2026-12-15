@@ -1,5 +1,5 @@
 // Unit tests: on the Gaggiuino controller a setpoint command must not cancel a running autotune (upstream behaviour),
-// while stop() and a latched fault still end it. Builds the real Heater.cpp with ARDUINO_ARCH_STM32 against host stubs.
+// while stop() and a latched fault still end it; and steam heats at full power until close to its target. Builds the real Heater.cpp with ARDUINO_ARCH_STM32 against host stubs.
 // pio test -e native -f test_heater_autotune_setpoint
 
 #include <unity.h>
@@ -170,8 +170,83 @@ void test_zero_setpoint_without_autotune_still_cuts_boiler() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, heater->requestedSetpoint);
 }
 
+// One PID period with the gains autotuned on the machine, far too soft to saturate near the steam target.
+float outputAt(float setpoint, float temperature) {
+    heater->simplePid->setCtrlOutputLimits(0.0f, TUNER_OUTPUT_SPAN);
+    heater->setTunings(25.925f, 0.432f, 88.929f);
+    heater->setSetpoint(setpoint);
+    sensor.temperature = temperature;
+    for (int i = 0; i < 3; ++i) { // the first period carries the derivative kick of a fresh PID
+        fakeMillis += 1000;
+        heater->loop();
+    }
+    return heater->output;
+}
+
+bool boilerPinOn() {
+    fakeGpioA.BSRR = 0;
+    fakeMillis += 10;
+    heater->loop();
+    return fakeGpioA.BSRR == 1u << coffee::boilerBit;
+}
+
+void test_steam_below_band_is_full_power() {
+    TEST_ASSERT_EQUAL_FLOAT(TUNER_OUTPUT_SPAN, outputAt(154.0f, 148.9f));
+    TEST_ASSERT_TRUE(boilerPinOn());
+}
+
+void test_steam_inside_band_is_pid() {
+    const float out = outputAt(154.0f, 149.1f);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, out);
+    TEST_ASSERT_LESS_THAN_FLOAT(300.0f, out);
+}
+
+// Drawing steam pulls the boiler below the band again: full power returns, and ends once it is back inside.
+void test_steam_draw_returns_to_full_power() {
+    outputAt(154.0f, 153.0f);
+    TEST_ASSERT_LESS_THAN_FLOAT(300.0f, heater->output);
+    TEST_ASSERT_EQUAL_FLOAT(TUNER_OUTPUT_SPAN, outputAt(154.0f, 145.0f));
+    TEST_ASSERT_LESS_THAN_FLOAT(TUNER_OUTPUT_SPAN, outputAt(154.0f, 152.0f));
+}
+
+void test_steam_above_target_is_off() { TEST_ASSERT_EQUAL_FLOAT(0.0f, outputAt(154.0f, 156.0f)); }
+
+void test_brew_setpoint_is_unchanged() {
+    const float out = outputAt(101.0f, 95.0f);
+    TEST_ASSERT_GREATER_THAN_FLOAT(0.0f, out);
+    TEST_ASSERT_LESS_THAN_FLOAT(300.0f, out);
+}
+
+void test_steam_full_power_respects_cutoffs() {
+    outputAt(154.0f, 120.0f);
+    TEST_ASSERT_TRUE(boilerPinOn());
+
+    coffee::faults = coffee::Thermal;
+    TEST_ASSERT_FALSE(boilerPinOn());
+    coffee::faults = 0;
+
+    outputAt(154.0f, 120.0f);
+    sensor.error = true;
+    TEST_ASSERT_FALSE(boilerPinOn());
+    sensor.error = false;
+
+    outputAt(154.0f, 120.0f);
+    ++coffee::generation[coffee::Boiler];
+    TEST_ASSERT_FALSE(boilerPinOn());
+
+    outputAt(154.0f, 120.0f);
+    heater->stop();
+    TEST_ASSERT_FALSE(boilerPinOn());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_steam_below_band_is_full_power);
+    RUN_TEST(test_steam_inside_band_is_pid);
+    RUN_TEST(test_steam_draw_returns_to_full_power);
+    RUN_TEST(test_steam_above_target_is_off);
+    RUN_TEST(test_brew_setpoint_is_unchanged);
+    RUN_TEST(test_steam_full_power_respects_cutoffs);
     RUN_TEST(test_standby_setpoint_after_autotune_keeps_it_running);
     RUN_TEST(test_setpoint_during_autotune_is_recorded);
     RUN_TEST(test_invalid_setpoint_during_autotune_records_zero);

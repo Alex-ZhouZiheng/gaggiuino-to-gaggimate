@@ -11,6 +11,12 @@
 
 constexpr float MAX_AUTOTUNE_TEMP = 125.0f;
 constexpr float TUNER_OUTPUT_SPAN = 1000.0f;
+#ifdef ARDUINO_ARCH_STM32
+// Steam runs at full power until the boiler is this close to its target, as the original Gaggiuino firmware does. The
+// boiler command carries no mode, so steam is told apart by its setpoint: brew and hot water stay well below 120 °C.
+constexpr float STEAM_MIN_SETPOINT = 120.0f;
+constexpr float STEAM_FULL_POWER_BAND = 5.0f;
+#endif
 
 using heater_error_callback_t = std::function<void()>;
 using heater_autotune_fail_callback_t = std::function<void()>;

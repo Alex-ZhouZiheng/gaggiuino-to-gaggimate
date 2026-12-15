@@ -40,13 +40,14 @@ class ProfileChart8048 {
 class ShotChart8048 {
   public:
     enum Series {
-        SER_TARGET_PRESSURE = 0,
-        SER_FLOW = 1,
-        SER_PRESSURE = 2,
+        // Drawing order: the last series is painted on top.
+        SER_FLOW = 0,
+        SER_PRESSURE,
         SER_TEMP,
         SER_TARGET_TEMP,
         SER_WEIGHT_FLOW,
         SER_WEIGHT,
+        SER_TARGET_PRESSURE,
         SER_COUNT,
     };
 
