@@ -10,15 +10,16 @@
 
 namespace coffee::control_log {
 
-constexpr uint8_t kFrameVersion = 1;
-constexpr size_t kRecordBytes = 48;
+constexpr uint8_t kDataFrameVersion = 2; // @C2; @C1 carried the 48-byte V1 record without the sample ages
+constexpr uint8_t kEndFrameVersion = 1;  // @CE1
+constexpr size_t kRecordBytes = 52;
 constexpr size_t kMaxBatchRecords = 8;
 constexpr size_t kRingCapacity = 1024;
 constexpr size_t kPreRollCapacity = 32;
 constexpr uint32_t kTailQuietUs = 2000000u;
 
 // Maximum binary sizes:
-//   @C1 : 12-byte header + 8 * 48 records + 4-byte CRC32 = 400 bytes -> 536 base64 chars -> 540 chars with "@C1 "
+//   @C2 : 12-byte header + 8 * 52 records + 4-byte CRC32 = 432 bytes -> 576 base64 chars -> 580 chars with "@C2 "
 //   @CE1: 28-byte body + 4-byte CRC32 = 32 bytes -> 44 base64 chars -> 49 chars with "@CE1 "
 constexpr size_t kMaxDataBinBytes = 12 + kMaxBatchRecords * kRecordBytes + 4;
 constexpr size_t kEndBinBytes = 32;
@@ -49,9 +50,10 @@ enum Flag : uint16_t {
     FLAG_SAMPLE_TIME_VALID = 1u << 12,
     FLAG_CONFIG_CHANGED = 1u << 13,
     FLAG_COUNTER_SATURATED = 1u << 14,
+    FLAG_SAMPLE_AGE_VALID = 1u << 15,
 };
 
-struct ControlRecordV1 {
+struct ControlRecordV2 {
     uint32_t timeUs;
     uint32_t seq;
     uint16_t elapsedUs;
@@ -70,12 +72,16 @@ struct ControlRecordV1 {
     uint8_t busy;
     uint8_t reason;
     uint16_t flags;
+    // Age of the pressure this cycle used, at consumeAverage(): mean over the averaged window's readings, and of the
+    // newest reading (us, saturated at 65535). Valid with FLAG_SAMPLE_AGE_VALID.
+    uint16_t sampleAgeUs;
+    uint16_t newestAgeUs;
 };
 
-static_assert(sizeof(ControlRecordV1) == kRecordBytes, "ControlRecordV1 must be 48 bytes");
+static_assert(sizeof(ControlRecordV2) == kRecordBytes, "ControlRecordV2 must be 52 bytes");
 static_assert(sizeof(float) == 4, "float must be 32-bit");
 static_assert(std::numeric_limits<float>::is_iec559, "float must be IEEE-754");
-static_assert(std::is_trivially_copyable_v<ControlRecordV1>, "ControlRecordV1 must be trivially copyable");
+static_assert(std::is_trivially_copyable_v<ControlRecordV2>, "ControlRecordV2 must be trivially copyable");
 
 inline uint16_t saturateU16(uint64_t value) {
     return value > 65535u ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(value);
@@ -107,7 +113,7 @@ inline void writeF32LE(uint8_t *dst, float v) {
     writeU32LE(dst, bits);
 }
 
-inline void encodeRecord(uint8_t *dst, const ControlRecordV1 &r) {
+inline void encodeRecord(uint8_t *dst, const ControlRecordV2 &r) {
     writeU32LE(dst + 0, r.timeUs);
     writeU32LE(dst + 4, r.seq);
     writeU16LE(dst + 8, r.elapsedUs);
@@ -126,6 +132,8 @@ inline void encodeRecord(uint8_t *dst, const ControlRecordV1 &r) {
     dst[44] = r.busy;
     dst[45] = r.reason;
     writeU16LE(dst + 46, r.flags);
+    writeU16LE(dst + 48, r.sampleAgeUs);
+    writeU16LE(dst + 50, r.newestAgeUs);
 }
 
 // CRC-32/ISO-HDLC (polynomial 0xEDB88320, init 0xFFFFFFFF, final XOR 0xFFFFFFFF), matches Python zlib.crc32.
@@ -180,18 +188,18 @@ inline size_t base64Encode(const uint8_t *src, size_t len, char *dst, size_t dst
     return out;
 }
 
-// Encodes "@C1 <base64>" into `line` (no trailing newline, NUL-terminated if space permits).
+// Encodes "@C2 <base64>" into `line` (no trailing newline, NUL-terminated if space permits).
 // Returns character count excluding NUL, or 0 on error.
 inline size_t encodeDataFrame(char *line, size_t lineCap, uint8_t *scratchBin, size_t scratchCap,
                               uint32_t bootId, uint32_t lostTotal,
-                              const ControlRecordV1 *records, size_t count) {
+                              const ControlRecordV2 *records, size_t count) {
     if (count == 0 || count > kMaxBatchRecords)
         return 0;
     const size_t payloadLen = 12 + count * kRecordBytes;
     const size_t binLen = payloadLen + 4;
     if (scratchCap < binLen)
         return 0;
-    scratchBin[0] = kFrameVersion;
+    scratchBin[0] = kDataFrameVersion;
     scratchBin[1] = static_cast<uint8_t>(count);
     writeU16LE(scratchBin + 2, 0);
     writeU32LE(scratchBin + 4, bootId);
@@ -206,7 +214,7 @@ inline size_t encodeDataFrame(char *line, size_t lineCap, uint8_t *scratchBin, s
         return 0;
     line[0] = '@';
     line[1] = 'C';
-    line[2] = '1';
+    line[2] = '2';
     line[3] = ' ';
     const size_t written = base64Encode(scratchBin, binLen, line + 4, lineCap - 5);
     if (written == 0)
@@ -227,7 +235,7 @@ struct WindowEndInfo {
 // Encodes "@CE1 <base64>" into `line` (no trailing newline, NUL-terminated).
 inline size_t encodeEndFrame(char *line, size_t lineCap, const WindowEndInfo &info) {
     uint8_t bin[kEndBinBytes];
-    bin[0] = kFrameVersion;
+    bin[0] = kEndFrameVersion;
     bin[1] = 0;
     writeU16LE(bin + 2, 0);
     writeU32LE(bin + 4, info.bootId);
@@ -393,7 +401,7 @@ class CaptureWindow {
     // Feed one popped record from the ring buffer.
     // `bootId` is recorded for the closing @CE1; live counters (lostTotal, sinkDropTotal, ringHighWater)
     // are sampled at takeEndFrame() time so drops during the final batch or first @CE1 are reflected.
-    void onRecord(const ControlRecordV1 &r, uint32_t bootId) {
+    void onRecord(const ControlRecordV2 &r, uint32_t bootId) {
         const bool faultActive = (r.flags & FLAG_FAULT_ACTIVE) != 0;
         const bool faultChanged = (faultActive != _prevFaultActive);
         _prevFaultActive = faultActive;
@@ -416,7 +424,7 @@ class CaptureWindow {
                 const size_t oldest = (_preHead + kPreRollCapacity - _preCount) % kPreRollCapacity;
                 _firstSeq = _preRoll[oldest].seq;
                 for (size_t i = 0; i < _preCount; ++i) {
-                    const ControlRecordV1 &pr = _preRoll[(oldest + i) % kPreRollCapacity];
+                    const ControlRecordV2 &pr = _preRoll[(oldest + i) % kPreRollCapacity];
                     enqueueOut(pr);
                     _lastSeq = pr.seq;
                 }
@@ -450,9 +458,9 @@ class CaptureWindow {
         }
     }
 
-    // Pop up to `maxCount` (<= kMaxBatchRecords) records for a @C1 batch.
+    // Pop up to `maxCount` (<= kMaxBatchRecords) records for a @C2 batch.
     // If `flushPartial` is false, waits until at least kMaxBatchRecords are ready (unless closing/idle).
-    size_t takeBatch(ControlRecordV1 *dst, size_t maxCount, bool flushPartial) {
+    size_t takeBatch(ControlRecordV2 *dst, size_t maxCount, bool flushPartial) {
         if (_outCount == 0)
             return 0;
         if (maxCount > kMaxBatchRecords)
@@ -484,14 +492,14 @@ class CaptureWindow {
   private:
     static constexpr size_t kOutQueueCapacity = kPreRollCapacity + kMaxBatchRecords + 8;
 
-    void pushPreRoll(const ControlRecordV1 &r) {
+    void pushPreRoll(const ControlRecordV2 &r) {
         _preRoll[_preHead] = r;
         _preHead = (_preHead + 1) % kPreRollCapacity;
         if (_preCount < kPreRollCapacity)
             ++_preCount;
     }
 
-    void enqueueOut(const ControlRecordV1 &r) {
+    void enqueueOut(const ControlRecordV2 &r) {
         if (_outCount == kOutQueueCapacity) {
             // Should not happen when consumer drains before feeding more, but guard safely by dropping oldest queued.
             _outHead = (_outHead + 1) % kOutQueueCapacity;
@@ -503,11 +511,11 @@ class CaptureWindow {
     }
 
     State _state = State::Idle;
-    ControlRecordV1 _preRoll[kPreRollCapacity]{};
+    ControlRecordV2 _preRoll[kPreRollCapacity]{};
     size_t _preHead = 0;
     size_t _preCount = 0;
 
-    ControlRecordV1 _outQueue[kOutQueueCapacity]{};
+    ControlRecordV2 _outQueue[kOutQueueCapacity]{};
     size_t _outHead = 0;
     size_t _outCount = 0;
 
@@ -540,8 +548,8 @@ inline float readF32LE(const uint8_t *src) {
     return v;
 }
 
-inline ControlRecordV1 decodeRecord(const uint8_t *src) {
-    ControlRecordV1 r{};
+inline ControlRecordV2 decodeRecord(const uint8_t *src) {
+    ControlRecordV2 r{};
     r.timeUs = readU32LE(src + 0);
     r.seq = readU32LE(src + 4);
     r.elapsedUs = readU16LE(src + 8);
@@ -560,13 +568,15 @@ inline ControlRecordV1 decodeRecord(const uint8_t *src) {
     r.busy = src[44];
     r.reason = src[45];
     r.flags = readU16LE(src + 46);
+    r.sampleAgeUs = readU16LE(src + 48);
+    r.newestAgeUs = readU16LE(src + 50);
     return r;
 }
 #endif
 
 // Firmware-side runtime entry points (implemented in GaggiuinoControlLog.cpp when GM_CONTROL_LOG=1).
 #if defined(ARDUINO_ARCH_STM32) && GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
-void pushRecord(const ControlRecordV1 &record);
+void pushRecord(const ControlRecordV2 &record);
 uint32_t lostTotal();
 uint32_t sinkDropTotal();
 void stepExport(uint32_t nowMs, bool (*sink)(const char *, size_t), uint32_t bootId, bool paused);

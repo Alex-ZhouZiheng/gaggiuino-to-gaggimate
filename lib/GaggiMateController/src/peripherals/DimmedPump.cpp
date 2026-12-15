@@ -66,7 +66,7 @@ void DimmedPump::loop() {
 #if defined(ARDUINO_ARCH_STM32) && GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
     struct CycleCapture {
         coffee::control_log::CounterTracker &tracker;
-        coffee::control_log::ControlRecordV1 rec{};
+        coffee::control_log::ControlRecordV2 rec{};
         coffee::control_log::CounterSnapshot counters{};
         GaggiuinoPsm::TraceOutput psmOut{};
         bool haveCounters = false;
@@ -127,6 +127,13 @@ void DimmedPump::loop() {
             trace.rec.sampleTimeUs =
                 stUs >= 65535.0f ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(stUs + 0.5f);
             trace.rec.flags |= coffee::control_log::FLAG_SAMPLE_TIME_VALID;
+        }
+        const int64_t averageAge = _pressureSensor->averageAgeUs();
+        const int64_t newestAge = _pressureSensor->newestAgeUs();
+        if (averageAge >= 0 && newestAge >= 0) {
+            trace.rec.sampleAgeUs = coffee::control_log::saturateU16(static_cast<uint64_t>(averageAge));
+            trace.rec.newestAgeUs = coffee::control_log::saturateU16(static_cast<uint64_t>(newestAge));
+            trace.rec.flags |= coffee::control_log::FLAG_SAMPLE_AGE_VALID;
         }
     }
 #endif

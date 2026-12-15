@@ -16,13 +16,14 @@ def _load_golden_frames():
     hdr = Path(__file__).resolve().parent / "test_gaggiuino_control_log" / "golden_frames.h"
     text = hdr.read_text(encoding="utf-8")
     m_c1 = re.search(r'kGoldenC1\s*=\s*"([^"]+)"', text)
+    m_c2 = re.search(r'kGoldenC2\s*=\s*"([^"]+)"', text)
     m_ce1 = re.search(r'kGoldenCE1\s*=\s*"([^"]+)"', text)
-    if not m_c1 or not m_ce1:
+    if not m_c1 or not m_c2 or not m_ce1:
         raise RuntimeError(f"Could not parse golden frames from {hdr}")
-    return m_c1.group(1), m_ce1.group(1)
+    return m_c1.group(1), m_c2.group(1), m_ce1.group(1)
 
 
-GOLDEN_C1, GOLDEN_CE1 = _load_golden_frames()
+GOLDEN_C1, GOLDEN_C2, GOLDEN_CE1 = _load_golden_frames()
 
 
 def build_c1_frame(records, boot_id=1, lost_total=0, version=1, corrupt_crc=False):
@@ -33,6 +34,24 @@ def build_c1_frame(records, boot_id=1, lost_total=0, version=1, corrupt_crc=Fals
         crc ^= 0x1
     frame = body + cl.CRC_STRUCT.pack(crc)
     return "@C1 " + base64.b64encode(frame).decode("ascii")
+
+
+def build_c2_frame(records, boot_id=1, lost_total=0):
+    """records: make_rec() tuples extended with (sample_age_us, newest_age_us)."""
+    hdr = cl.DATA_HDR_STRUCT.pack(2, len(records), 0, boot_id, lost_total)
+    body = hdr + b"".join(cl.RECORD_V2_STRUCT.pack(*r) for r in records)
+    frame = body + cl.CRC_STRUCT.pack(zlib.crc32(body) & 0xFFFFFFFF)
+    return "@C2 " + base64.b64encode(frame).decode("ascii")
+
+
+FLAG_SAMPLE_AGE_VALID = 1 << 15
+
+
+def make_rec_v2(seq, sample_age_us, newest_age_us, age_valid=True, **kw):
+    rec = list(make_rec(seq, **kw))
+    if age_valid:
+        rec[17] |= FLAG_SAMPLE_AGE_VALID
+    return tuple(rec) + (sample_age_us, newest_age_us)
 
 
 def build_ce1_frame(boot_id, first_seq, last_seq, lost_total=0, sink_drop=0, high_water=0):
@@ -90,6 +109,59 @@ def make_rec(
 
 
 class DecodeTest(unittest.TestCase):
+    def test_golden_c2_vector_shared_with_cpp_header(self):
+        res = cl.decode_lines([GOLDEN_C2, GOLDEN_CE1])
+        self.assertEqual((res.crc_errors, res.base64_errors, res.length_errors, res.version_errors), (0, 0, 0, 0))
+        self.assertEqual(len(res.records), 1)
+        r = res.records[0]
+        self.assertEqual((r.boot_id, r.lost_total, r.seq, r.time_us), (7, 2, 42, 0x12345678))
+        self.assertEqual(r.pressure_avg, 3.25)
+        self.assertEqual(r.flags, 0x9F33)
+        self.assertEqual((r.sample_age_us, r.newest_age_us), (9500, 1200))
+        row = cl.records_to_rows(res.records)[0]
+        self.assertEqual((row["sample_age_us"], row["newest_age_us"], row["sample_age_valid"]), ("9500", "1200", "1"))
+
+    def test_c1_records_have_empty_age_columns(self):
+        res = cl.decode_lines([GOLDEN_C1])
+        self.assertIsNone(res.records[0].sample_age_us)
+        row = cl.records_to_rows(res.records)[0]
+        self.assertEqual((row["sample_age_us"], row["newest_age_us"], row["sample_age_valid"]), ("", "", "0"))
+
+    def test_c2_version_and_length_checked(self):
+        good = build_c2_frame([make_rec_v2(1, 9000, 1000)])
+        raw = base64.b64decode(good[4:])
+        body = bytes([1]) + raw[1:-4]  # claims version 1 inside a @C2 frame
+        bad_version = "@C2 " + base64.b64encode(body + cl.CRC_STRUCT.pack(zlib.crc32(body) & 0xFFFFFFFF)).decode()
+        # A V1-sized body in a @C2 frame has the wrong length.
+        v1_as_c2 = "@C2 " + build_c1_frame([make_rec(2)], version=2)[4:]
+        res = cl.decode_lines([bad_version, v1_as_c2, good])
+        self.assertEqual(res.version_errors, 1)
+        self.assertEqual(res.length_errors, 1)
+        self.assertEqual([r.seq for r in res.records], [1])
+
+    def test_sample_age_summary(self):
+        recs = [make_rec_v2(i, 9000 + 100 * i, 500 + 10 * i, time_us=i * 20000) for i in range(1, 101)]
+        recs.append(make_rec_v2(101, 60000, 60000, age_valid=False, time_us=101 * 20000))
+        lines = [build_c2_frame(recs[i:i + 8]) for i in range(0, len(recs), 8)]
+        res = cl.decode_lines(lines)
+        s = cl.compute_summary(cl.records_to_rows(res.records), res)
+        self.assertEqual(s["sample_age"]["n"], 100)
+        self.assertAlmostEqual(s["sample_age"]["p50_ms"], 14.0)
+        self.assertAlmostEqual(s["sample_age"]["p99_ms"], 18.9)
+        self.assertAlmostEqual(s["sample_age"]["max_ms"], 19.0)
+        self.assertAlmostEqual(s["newest_age"]["max_ms"], 1.5)
+        self.assertIn("Sample age (window mean): P50=14.000 ms", cl.format_summary(s))
+
+    def test_summary_of_csv_without_age_columns(self):
+        res = cl.decode_lines([GOLDEN_C1, GOLDEN_CE1])
+        rows = cl.records_to_rows(res.records)
+        for row in rows:
+            for key in ("sample_age_us", "newest_age_us", "sample_age_valid"):
+                del row[key]
+        s = cl.compute_summary(rows, res)
+        self.assertIsNone(s["sample_age"])
+        self.assertIn("N/A (needs @C2 records)", cl.format_summary(s))
+
     def test_golden_vectors_shared_with_cpp_header(self):
         res = cl.decode_lines([GOLDEN_C1, GOLDEN_CE1])
         self.assertEqual(res.crc_errors, 0)

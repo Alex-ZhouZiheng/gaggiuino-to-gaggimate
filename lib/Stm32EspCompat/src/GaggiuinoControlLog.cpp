@@ -5,7 +5,7 @@
 namespace coffee::control_log {
 namespace {
 
-SpscRing<ControlRecordV1, kRingCapacity> ring;
+SpscRing<ControlRecordV2, kRingCapacity> ring;
 CaptureWindow window;
 std::atomic<uint32_t> sinkDrops{0};
 uint32_t nextSendMs = 0;
@@ -20,7 +20,7 @@ constexpr size_t kMaxPopPerStep = 16u;
 
 } // namespace
 
-void pushRecord(const ControlRecordV1 &record) { ring.tryPush(record); }
+void pushRecord(const ControlRecordV2 &record) { ring.tryPush(record); }
 
 uint32_t lostTotal() { return ring.lostTotal(); }
 
@@ -34,7 +34,7 @@ void stepExport(uint32_t nowMs, bool (*sink)(const char *, size_t), uint32_t boo
     for (size_t i = 0; i < kMaxPopPerStep; ++i) {
         if (window.pendingRecords() >= kMaxBatchRecords || window.pendingEndFrames() > 0)
             break;
-        ControlRecordV1 rec;
+        ControlRecordV2 rec;
         if (!ring.tryPop(rec))
             break;
         window.onRecord(rec, bootId);
@@ -44,7 +44,7 @@ void stepExport(uint32_t nowMs, bool (*sink)(const char *, size_t), uint32_t boo
         return;
 
     if (window.pendingRecords() > 0) {
-        ControlRecordV1 batch[kMaxBatchRecords];
+        ControlRecordV2 batch[kMaxBatchRecords];
         const size_t count = window.takeBatch(batch, kMaxBatchRecords, true);
         if (count > 0) {
             const size_t len = encodeDataFrame(frameLine, sizeof(frameLine), scratchBin, sizeof(scratchBin), bootId,

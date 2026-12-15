@@ -1,6 +1,6 @@
 # Gaggiuino Per-Cycle Control Log (Dev Build)
 
-Development-only per-cycle pump control telemetry for the STM32U585 Gaggiuino controller. The pump task writes a fixed 48-byte record to a lock-free RAM ring buffer (`1024` records ≈ 48 KB) on every control cycle, and the low-priority log task streams batches of up to 8 records over the existing display UART log channel (`remoteSink` → display `/api/controller-log`) while a brew or activity window is open.
+Development-only per-cycle pump control telemetry for the STM32U585 Gaggiuino controller. The pump task writes a fixed 52-byte record to a lock-free RAM ring buffer (`1024` records ≈ 52 KB) on every control cycle, and the low-priority log task streams batches of up to 8 records over the existing display UART log channel (`remoteSink` → display `/api/controller-log`) while a brew or activity window is open.
 
 The service build (`controller-gaggiuino`) and the ESP32 controller (`controller`) compile out all control-log and timing code.
 
@@ -8,7 +8,7 @@ The service build (`controller-gaggiuino`) and the ESP32 controller (`controller
 
 | Environment | `GM_CONTROL_LOG` | `GM_CONTROL_TIMING` | Purpose |
 |---|---:|---:|---|
-| `controller-gaggiuino-dev` | `1` | `1` | Full per-cycle `@C1`/`@CE1` streaming + 10 s `CTRL timing` stats |
+| `controller-gaggiuino-dev` | `1` | `1` | Full per-cycle `@C2`/`@CE1` streaming + 10 s `CTRL timing` stats |
 | `controller-gaggiuino-dev-nolog` | `0` | `1` | Control-group build with per-cycle logging disabled, keeping 10 s `CTRL timing` stats |
 | `controller-gaggiuino` | `0` | `0` | Service build (no USB, no logging, no timing) |
 
@@ -61,10 +61,11 @@ python3 scripts/gaggiuino_control_log.py summary shot1.csv
 | Metric | Meaning |
 |---|---|
 | `Records` | Number of unique decoded control cycles (deduplicated by `(session, boot_id, seq)`). |
+| `Sample age (window mean / newest)` | Nearest-rank P50 / P99 and max of `sample_age_us` and `newest_age_us` over rows with `sample_age_valid=1`. `N/A` for logs from firmware that sent `@C1`. |
 | `Seq gaps` | Missing sequence numbers inside contiguous `(session, window)` streams (handles `uint32` wrap; idle time between windows is not a gap). |
-| `CRC errors` | `@C1` / `@CE1` lines that failed CRC-32/ISO-HDLC validation (`N/A` when summarizing a CSV alone). |
+| `CRC errors` | `@C1` / `@C2` / `@CE1` lines that failed CRC-32/ISO-HDLC validation (`N/A` when summarizing a CSV alone). |
 | `Ring lostTotal` | Cumulative cycles dropped by the pump task because the 1024-entry RAM ring was full. |
-| `Sink drops` | `@C1` / `@CE1` lines dropped because `remoteSink` was unset or the UART TX buffer had no room (sampled live when each `@CE1` is encoded). |
+| `Sink drops` | `@C2` / `@CE1` lines dropped because `remoteSink` was unset or the UART TX buffer had no room (sampled live when each `@CE1` is encoded). |
 | `HTTP lost` | `X-Log-Lost` / cursor-reset discontinuity events recorded during `follow` (also parsed from raw logs during `decode`). |
 | `Ring highWater` | Peak occupancy of the 1024-entry RAM ring (from `@CE1`). |
 | `Windows` | Per-window record count, sequence range, internal gaps, head/tail missing counts (against `@CE1` `firstSeq`..`lastSeq`), and completeness (`incomplete` when `@CE1` is absent). |
@@ -84,7 +85,7 @@ Values are integers in microseconds (0.1 ms histogram resolution over 0–40 ms;
 
 ## 5. Wire and Record Format
 
-### `ControlRecordV1` (48 bytes, little-endian)
+### `ControlRecordV2` (52 bytes, little-endian)
 
 | Offset | Field | Type | Description |
 |---:|---|---|---|
@@ -105,20 +106,24 @@ Values are integers in microseconds (0.1 ms histogram resolution over 0–40 ms;
 | 43 | `skipped` | `u8` | PSM `advance()` skips since previous cycle (saturated at 255) |
 | 44 | `busy` | `u8` | Previous pulse still active events since previous cycle (saturated at 255) |
 | 45 | `reason` | `u8` | `0=APPLIED`, `1=FAULT`, `2=STALE_TOKEN`, `3=INVALID_PRESSURE`, `4=INVALID_POWER`, `5=PSM_REJECTED` |
-| 46 | `flags` | `u16` | Bitmask: `0=FRESH`, `1=PRESSURE_VALID`, `2=RESET`, `3=TARE`, `4=UPDATED`, `5=COMMITTED`, `6=TOKEN_MISMATCH`, `7=FAULT_ACTIVE`, `8=PSM_QUALIFIED`, `9=PSM_AUTHORIZED`, `10=VALVE_OPEN`, `11=COUNTERS_VALID`, `12=SAMPLE_TIME_VALID`, `13=CONFIG_CHANGED`, `14=COUNTER_SATURATED` |
+| 46 | `flags` | `u16` | Bitmask: `0=FRESH`, `1=PRESSURE_VALID`, `2=RESET`, `3=TARE`, `4=UPDATED`, `5=COMMITTED`, `6=TOKEN_MISMATCH`, `7=FAULT_ACTIVE`, `8=PSM_QUALIFIED`, `9=PSM_AUTHORIZED`, `10=VALVE_OPEN`, `11=COUNTERS_VALID`, `12=SAMPLE_TIME_VALID`, `13=CONFIG_CHANGED`, `14=COUNTER_SATURATED`, `15=SAMPLE_AGE_VALID` |
+| 48 | `sampleAgeUs` | `u16` | Age of `pressureAvg` when `consumeAverage()` handed it out: that moment minus the mean timestamp of the readings in the averaged window (µs, saturated at 65535). A cycle without fresh readings reports the last window's growing age. |
+| 50 | `newestAgeUs` | `u16` | Age of the newest valid ADC reading at the same moment (µs, saturated at 65535). |
+
+Readings are stamped when the I2C read of the ADS1015 returns. The converter runs continuously at 1600 SPS, so a reading's conversion finished up to 625 µs before its stamp; add that when comparing with the pump's hydraulics. The PC tool still decodes the 48-byte `ControlRecordV1` (the same layout without the last two fields) from `@C1` frames of older firmware and leaves the age columns empty.
 
 In the decoded CSV, `session`, `window`, `window_first_seq`, `window_last_seq`, and `window_complete` preserve session and window boundaries so `summary CSV` reproduces window head/tail missing counts and completeness; `interval_duty` holds the previous contiguous row's `duty` to align with the current row's `fired`/`skipped`/`busy` window.
 
 ### Frame formats
 
-- **Data frame `@C1 <base64>`**: `u8 version(=1)`, `u8 count(1..8)`, `u16 reserved(=0)`, `u32 bootId`, `u32 lostTotal`, `count * 48` record bytes, `u32 CRC-32/ISO-HDLC`. Max 8 records = 400 B binary → 536 base64 chars → 541 B with `@C1 ` and `\n` (well within `UartTransport::MAX_DATAGRAM = 1040`).
+- **Data frame `@C2 <base64>`**: `u8 version(=2)`, `u8 count(1..8)`, `u16 reserved(=0)`, `u32 bootId`, `u32 lostTotal`, `count * 52` record bytes, `u32 CRC-32/ISO-HDLC`. Max 8 records = 432 B binary → 576 base64 chars → 581 B with `@C2 ` and `\n` (well within `UartTransport::MAX_DATAGRAM = 1040`). Older firmware sent `@C1` with `version(=1)` and 48-byte records.
 - **Window-end frame `@CE1 <base64>`**: `u8 version(=1)`, `u8 reserved0(=0)`, `u16 reserved1(=0)`, `u32 bootId`, `u32 firstSeq`, `u32 lastSeq`, `u32 lostTotal`, `u32 sinkDropTotal`, `u32 ringHighWater`, `u32 CRC-32/ISO-HDLC`. Sent twice when a capture window closes after 2 s of inactivity (deduplicated by the PC tool).
 
 ## 6. Known Limitations
 
-- **Display Wi-Fi only (no USB CDC)**: STM32duino's USB CDC TX queue is 128 bytes (`64 × 2`), so batched `@C1` lines are sent exclusively to `remoteSink` (UART → display → `/api/controller-log`). Normal `ESP_LOG*` lines still go to both USB and display.
+- **Display Wi-Fi only (no USB CDC)**: STM32duino's USB CDC TX queue is 128 bytes (`64 × 2`), so batched `@C2` lines are sent exclusively to `remoteSink` (UART → display → `/api/controller-log`). Normal `ESP_LOG*` lines still go to both USB and display.
 - **No retries on sink failure**: If `remoteSink` is unset or the UART TX buffer is full, the line is dropped and counted in `sinkDropTotal`; gaps are detected via `seq`.
 - **Ring full drops newest**: When the 1024-entry RAM ring is full (~17 s at 60 Hz without export), new records are dropped and `lostTotal` is incremented; queued older records are preserved.
 - **`fired` is software gate-launch count**: `fired` counts TIM2 one-pulse launches, not physical pump water delivery.
-- **`sampleTimeUs` is not ADC sample age**: It reflects `PressureSensor::getSampleTime()` (interval between consecutive consumed average windows).
+- **`sampleTimeUs` is not ADC sample age**: It reflects `PressureSensor::getSampleTime()` (interval between consecutive consumed average windows). The ages are in `sampleAgeUs` and `newestAgeUs`.
 - **OTA pause**: Control-log export pauses automatically while a UART firmware update is running (`Update.isRunning() || coffee::ota::launchPending()`).

@@ -24,6 +24,7 @@ void PressureSensor::setup() {
 
 void PressureSensor::onReading(int reading) {
 #ifdef ARDUINO_ARCH_STM32
+    const int64_t stamp = esp_timer_get_time();
     portENTER_CRITICAL(&_mux);
     _lastCounts = reading;
     // A healthy 0.5..4.5 V transducer reads a little below 0.5 V at 0 bar, so readings between the fault limits
@@ -42,10 +43,13 @@ void PressureSensor::onReading(int reading) {
         coffee::pressureSample(false);
         _sum = 0;
         _count = 0;
+        _stampSum = 0;
         portEXIT_CRITICAL(&_mux);
         return;
     }
     coffee::pressureSample(true);
+    _stampSum += stamp;
+    _newestUs = stamp;
 #endif
     reading = reading - _adc_floor;
     const float pressure = static_cast<float>(reading) * _pressure_step;
@@ -64,7 +68,19 @@ bool PressureSensor::consumeAverage() {
     const uint32_t count = _count;
     _sum = 0;
     _count = 0;
+#ifdef ARDUINO_ARCH_STM32
+    const int64_t stampSum = _stampSum;
+    const int64_t newest = _newestUs;
+    _stampSum = 0;
+#endif
     portEXIT_CRITICAL(&_mux);
+#ifdef ARDUINO_ARCH_STM32
+    // Stamped on every call, so a stale window shows up as a growing age instead of the last fresh one.
+    _consumedAtUs = esp_timer_get_time();
+    _newestAtConsumeUs = newest;
+    if (count)
+        _averageAtUs = stampSum / static_cast<int64_t>(count);
+#endif
     if (!count)
         return false;
     const int64_t now = esp_timer_get_time();
@@ -90,6 +106,7 @@ void PressureSensor::setScale(float pressure_scale) {
         coffee::pressureSample(false);
         _sum = 0;
         _count = 0;
+        _stampSum = 0;
     }
 #endif
     _pressure_scale = pressure_scale;

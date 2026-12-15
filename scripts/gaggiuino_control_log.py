@@ -20,10 +20,18 @@ import urllib.error
 import urllib.request
 import zlib
 
-FRAME_VERSION = 1
+FRAME_VERSION = 1  # @CE1, and the legacy @C1 data frame
 MAX_BATCH_RECORDS = 8
-RECORD_STRUCT = struct.Struct("<IIHH7f6BH")
+RECORD_STRUCT = struct.Struct("<IIHH7f6BH")  # V1 record in @C1 frames (firmware before the sample ages)
 assert RECORD_STRUCT.size == 48
+RECORD_V2_STRUCT = struct.Struct("<IIHH7f6BHHH")  # V2 record in @C2 frames: V1 + sample_age_us, newest_age_us
+assert RECORD_V2_STRUCT.size == 52
+# Data frame tag -> (header version, record struct)
+DATA_FRAMES = {
+    "@C1 ": (1, RECORD_STRUCT),
+    "@C2 ": (2, RECORD_V2_STRUCT),
+}
+V1_FIELD_COUNT = 18
 DATA_HDR_STRUCT = struct.Struct("<BBHII")
 END_BODY_STRUCT = struct.Struct("<BBH6I")
 CRC_STRUCT = struct.Struct("<I")
@@ -63,6 +71,7 @@ FLAG_BITS = [
     (12, "sample_time_valid"),
     (13, "config_changed"),
     (14, "counter_saturated"),
+    (15, "sample_age_valid"),
 ]
 
 CSV_COLUMNS = [
@@ -78,6 +87,8 @@ CSV_COLUMNS = [
     "elapsed_us",
     "elapsed_ms",
     "sample_time_us",
+    "sample_age_us",
+    "newest_age_us",
     "pressure_avg",
     "pressure_ctrl",
     "target_pressure",
@@ -127,6 +138,9 @@ class ControlRecord:
     window_first_seq: int = None
     window_last_seq: int = None
     window_complete: bool = False
+    # V2 (@C2) only; None for @C1 records.
+    sample_age_us: int = None
+    newest_age_us: int = None
 
 
 @dataclass
@@ -223,7 +237,11 @@ class StreamDecoder:
 
     def feed_line(self, line: str):
         self.last_end = None
-        token = _extract_payload(line, "@C1 ")
+        token = None
+        for tag, (frame_version, record_struct) in DATA_FRAMES.items():
+            token = _extract_payload(line, tag)
+            if token is not None:
+                break
         if token is not None:
             raw = _decode_b64(token)
             if raw is None:
@@ -236,10 +254,10 @@ class StreamDecoder:
                 self.result.crc_errors += 1
                 return "error"
             version, count, _reserved, boot_id, lost_total = DATA_HDR_STRUCT.unpack_from(raw, 0)
-            if version != FRAME_VERSION:
+            if version != frame_version:
                 self.result.version_errors += 1
                 return "error"
-            expected_len = DATA_HDR_STRUCT.size + count * RECORD_STRUCT.size + 4
+            expected_len = DATA_HDR_STRUCT.size + count * record_struct.size + 4
             if count < 1 or count > MAX_BATCH_RECORDS or len(raw) != expected_len:
                 self.result.length_errors += 1
                 return "error"
@@ -247,8 +265,8 @@ class StreamDecoder:
             offset = DATA_HDR_STRUCT.size
             added = 0
             for _ in range(count):
-                fields = RECORD_STRUCT.unpack_from(raw, offset)
-                offset += RECORD_STRUCT.size
+                fields = record_struct.unpack_from(raw, offset)
+                offset += record_struct.size
                 time_us, seq = fields[0], fields[1]
 
                 if self._session == 0:
@@ -280,16 +298,17 @@ class StreamDecoder:
                 self._seen_records[(self._session, boot_id, seq)] = time_us
                 self._last_boot_id = boot_id
                 self._last_seq = seq
-                self.result.records.append(
-                    ControlRecord(
-                        self._session,
-                        0,  # assigned by assign_windows()
-                        boot_id,
-                        lost_total,
-                        self._unwrapped_us,
-                        *fields,
-                    )
+                record = ControlRecord(
+                    self._session,
+                    0,  # assigned by assign_windows()
+                    boot_id,
+                    lost_total,
+                    self._unwrapped_us,
+                    *fields[:V1_FIELD_COUNT],
                 )
+                if len(fields) > V1_FIELD_COUNT:
+                    record.sample_age_us, record.newest_age_us = fields[V1_FIELD_COUNT:]
+                self.result.records.append(record)
                 added += 1
             return "data" if added > 0 else "data_dup"
 
@@ -469,6 +488,8 @@ def records_to_rows(records: list) -> list:
             "elapsed_us": str(r.elapsed_us),
             "elapsed_ms": f"{r.elapsed_us / 1000.0:.3f}",
             "sample_time_us": str(r.sample_time_us),
+            "sample_age_us": "" if r.sample_age_us is None else str(r.sample_age_us),
+            "newest_age_us": "" if r.newest_age_us is None else str(r.newest_age_us),
             "pressure_avg": _fmt_float(r.pressure_avg),
             "pressure_ctrl": _fmt_float(r.pressure_ctrl),
             "target_pressure": _fmt_float(r.target_pressure),
@@ -535,6 +556,9 @@ def compute_summary(rows: list, decode_result: DecodeResult = None) -> dict:
     longest_nofire_us = 0
     cur_nofire_us = 0
 
+    sample_age_us_list = []
+    newest_age_us_list = []
+
     segments = []
     row_to_seg = []
     cur_seg = None
@@ -570,6 +594,10 @@ def compute_summary(rows: list, decode_result: DecodeResult = None) -> dict:
 
         if elapsed_us > 0:
             elapsed_ms_list.append(elapsed_us / 1000.0)
+        # Older CSVs have no age columns; V1 rows leave them empty.
+        if row.get("sample_age_valid") == "1" and row.get("sample_age_us") and row.get("newest_age_us"):
+            sample_age_us_list.append(int(row["sample_age_us"]))
+            newest_age_us_list.append(int(row["newest_age_us"]))
 
         mode = int(row["mode"])
         mode_name = row["mode_name"]
@@ -790,6 +818,19 @@ def compute_summary(rows: list, decode_result: DecodeResult = None) -> dict:
         "longest_nofire_ms": longest_nofire_us / 1000.0,
         "max_abs_target_derivative": max_abs_deriv if have_deriv else float("nan"),
         "reset_events": reset_events,
+        "sample_age": _percentiles_us(sample_age_us_list),
+        "newest_age": _percentiles_us(newest_age_us_list),
+    }
+
+
+def _percentiles_us(values: list) -> dict:
+    if not values:
+        return None
+    return {
+        "n": len(values),
+        "p50_ms": nearest_rank_percentile(values, 50.0) / 1000.0,
+        "p99_ms": nearest_rank_percentile(values, 99.0) / 1000.0,
+        "max_ms": max(values) / 1000.0,
     }
 
 
@@ -814,6 +855,14 @@ def format_summary(s: dict) -> str:
     deriv_str = f"{deriv:.3f} bar/s" if math.isfinite(deriv) else "N/A"
     lines.append(f"Max |targetDerivative| (excl. reset): {deriv_str}")
     lines.append(f"Longest non-firing (req > 0):         {s['longest_nofire_ms']:.1f} ms")
+    for key, label in (("sample_age", "Sample age (window mean):"), ("newest_age", "Sample age (newest):     ")):
+        a = s.get(key)
+        if a is None:
+            lines.append(f"{label} N/A (needs @C2 records)")
+        else:
+            lines.append(
+                f"{label} P50={a['p50_ms']:.3f} ms  P99={a['p99_ms']:.3f} ms  Max={a['max_ms']:.3f} ms  (n={a['n']})"
+            )
 
     if s["windows"]:
         lines.append("")

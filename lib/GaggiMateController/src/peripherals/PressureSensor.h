@@ -37,6 +37,12 @@ class PressureSensor {
     bool valid() const { return coffee::pressureFresh(); }
     // Last native ADC count, for the development build's bench log (ADC_STEP volts per count).
     int lastCounts() const { return _lastCounts; }
+    // Age of the pressure the last consumeAverage() handed out, in microseconds at that call: the mean age of the
+    // readings in the averaged window, and the age of the newest reading. Readings are stamped when the I2C read
+    // returns; the ADS1015 converted them up to one conversion period (625 us at 1600 SPS) earlier. -1 until a
+    // valid reading has arrived.
+    int64_t averageAgeUs() const { return _averageAtUs ? _consumedAtUs - _averageAtUs : -1; }
+    int64_t newestAgeUs() const { return _newestAtConsumeUs ? _consumedAtUs - _newestAtConsumeUs : -1; }
 #endif
     void setScale(float pressure_scale);
 
@@ -58,6 +64,9 @@ class PressureSensor {
     TwoStateKalmanFilter _filter;
 #ifdef ARDUINO_ARCH_STM32
     volatile int _lastCounts = 0;
+    int64_t _stampSum = 0; // sum of the open window's reading timestamps, guarded by _mux
+    int64_t _newestUs = 0; // newest valid reading, guarded by _mux
+    int64_t _consumedAtUs = 0, _averageAtUs = 0, _newestAtConsumeUs = 0; // consumer side only
 #endif
 };
 

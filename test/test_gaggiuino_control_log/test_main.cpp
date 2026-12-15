@@ -20,8 +20,8 @@ uint32_t floatBits(float v) {
     return bits;
 }
 
-ControlRecordV1 makeGoldenRecord() {
-    ControlRecordV1 r{};
+ControlRecordV2 makeGoldenRecord() {
+    ControlRecordV2 r{};
     r.timeUs = 0x12345678u;
     r.seq = 42u;
     r.elapsedUs = 17000u;
@@ -40,12 +40,15 @@ ControlRecordV1 makeGoldenRecord() {
     r.busy = 1u;
     r.reason = static_cast<uint8_t>(Reason::Applied);
     r.flags = FLAG_FRESH | FLAG_PRESSURE_VALID | FLAG_UPDATED | FLAG_COMMITTED | FLAG_PSM_QUALIFIED |
-              FLAG_PSM_AUTHORIZED | FLAG_VALVE_OPEN | FLAG_COUNTERS_VALID | FLAG_SAMPLE_TIME_VALID;
+              FLAG_PSM_AUTHORIZED | FLAG_VALVE_OPEN | FLAG_COUNTERS_VALID | FLAG_SAMPLE_TIME_VALID |
+              FLAG_SAMPLE_AGE_VALID;
+    r.sampleAgeUs = 9500u;
+    r.newestAgeUs = 1200u;
     return r;
 }
 
-ControlRecordV1 makeIdleRecord(uint32_t seq, uint32_t timeUs, uint16_t flags = 0) {
-    ControlRecordV1 r{};
+ControlRecordV2 makeIdleRecord(uint32_t seq, uint32_t timeUs, uint16_t flags = 0) {
+    ControlRecordV2 r{};
     r.timeUs = timeUs;
     r.seq = seq;
     r.elapsedUs = 17000u;
@@ -60,13 +63,13 @@ ControlRecordV1 makeIdleRecord(uint32_t seq, uint32_t timeUs, uint16_t flags = 0
 } // namespace
 
 static void test_record_layout_and_roundtrip() {
-    TEST_ASSERT_EQUAL_UINT(48u, sizeof(ControlRecordV1));
-    TEST_ASSERT_EQUAL_UINT(48u, kRecordBytes);
+    TEST_ASSERT_EQUAL_UINT(52u, sizeof(ControlRecordV2));
+    TEST_ASSERT_EQUAL_UINT(52u, kRecordBytes);
 
-    ControlRecordV1 in = makeGoldenRecord();
+    ControlRecordV2 in = makeGoldenRecord();
     uint8_t raw[kRecordBytes]{};
     encodeRecord(raw, in);
-    const ControlRecordV1 out = decodeRecord(raw);
+    const ControlRecordV2 out = decodeRecord(raw);
 
     TEST_ASSERT_EQUAL_UINT32(in.timeUs, out.timeUs);
     TEST_ASSERT_EQUAL_UINT32(in.seq, out.seq);
@@ -86,11 +89,13 @@ static void test_record_layout_and_roundtrip() {
     TEST_ASSERT_EQUAL_UINT8(in.busy, out.busy);
     TEST_ASSERT_EQUAL_UINT8(in.reason, out.reason);
     TEST_ASSERT_EQUAL_HEX16(in.flags, out.flags);
+    TEST_ASSERT_EQUAL_UINT16(in.sampleAgeUs, out.sampleAgeUs);
+    TEST_ASSERT_EQUAL_UINT16(in.newestAgeUs, out.newestAgeUs);
 
     // Quiet NaN requestedPower must round-trip bitwise identically.
     in.requestedPower = std::numeric_limits<float>::quiet_NaN();
     encodeRecord(raw, in);
-    const ControlRecordV1 outNan = decodeRecord(raw);
+    const ControlRecordV2 outNan = decodeRecord(raw);
     TEST_ASSERT_TRUE(std::isnan(outNan.requestedPower));
     TEST_ASSERT_EQUAL_HEX32(floatBits(in.requestedPower), floatBits(outNan.requestedPower));
 }
@@ -124,14 +129,14 @@ static void test_base64_known_vectors() {
     }
 }
 
-static void test_golden_c1_and_ce1_frames() {
+static void test_golden_c2_and_ce1_frames() {
     // Shared golden vectors from golden_frames.h (also parsed by test/test_gaggiuino_control_log.py).
-    const ControlRecordV1 r = makeGoldenRecord();
+    const ControlRecordV2 r = makeGoldenRecord();
     uint8_t scratch[kMaxDataBinBytes]{};
     char line[kMaxFrameChars + 2]{};
     const size_t len = encodeDataFrame(line, sizeof(line), scratch, sizeof(scratch), 7u, 2u, &r, 1u);
-    TEST_ASSERT_EQUAL_UINT(std::strlen(kGoldenC1), len);
-    TEST_ASSERT_EQUAL_STRING(kGoldenC1, line);
+    TEST_ASSERT_EQUAL_UINT(std::strlen(kGoldenC2), len);
+    TEST_ASSERT_EQUAL_STRING(kGoldenC2, line);
 
     WindowEndInfo info{};
     info.bootId = 7u;
@@ -145,19 +150,19 @@ static void test_golden_c1_and_ce1_frames() {
     TEST_ASSERT_EQUAL_STRING(kGoldenCE1, line);
 
     // 8-record batch fits well inside UartTransport::MAX_DATAGRAM (1040).
-    ControlRecordV1 batch[kMaxBatchRecords];
+    ControlRecordV2 batch[kMaxBatchRecords];
     for (size_t i = 0; i < kMaxBatchRecords; ++i) {
         batch[i] = r;
         batch[i].seq = static_cast<uint32_t>(100 + i);
     }
     const size_t maxLen = encodeDataFrame(line, sizeof(line), scratch, sizeof(scratch), 7u, 2u, batch, kMaxBatchRecords);
-    TEST_ASSERT_EQUAL_UINT(540u, maxLen);
+    TEST_ASSERT_EQUAL_UINT(580u, maxLen);
     TEST_ASSERT_TRUE(maxLen + 1 <= 1040u);
 }
 
 static void test_ring_empty_full_wrap_and_loss() {
-    SpscRing<ControlRecordV1, 4> ring;
-    ControlRecordV1 out{};
+    SpscRing<ControlRecordV2, 4> ring;
+    ControlRecordV2 out{};
     TEST_ASSERT_TRUE(ring.empty());
     TEST_ASSERT_FALSE(ring.tryPop(out));
     TEST_ASSERT_EQUAL_UINT32(0u, ring.lostTotal());
@@ -259,7 +264,7 @@ static void test_capture_window_preroll_tail_ce1_and_fault_edge() {
     TEST_ASSERT_EQUAL_UINT(0u, win.pendingRecords());
 
     // Trigger active record at seq 41 (t = 820000 us).
-    ControlRecordV1 act = makeIdleRecord(41u, 41u * 20000u);
+    ControlRecordV2 act = makeIdleRecord(41u, 41u * 20000u);
     act.mode = 1u;
     act.duty = 25u;
     win.onRecord(act, 3u);
@@ -267,7 +272,7 @@ static void test_capture_window_preroll_tail_ce1_and_fault_edge() {
     TEST_ASSERT_EQUAL_UINT(kPreRollCapacity + 1u, win.pendingRecords());
 
     // Drain all 33 records and check first seq is 9, last seq is 41.
-    ControlRecordV1 batch[kMaxBatchRecords];
+    ControlRecordV2 batch[kMaxBatchRecords];
     uint32_t expectedSeq = 9u;
     while (true) {
         const size_t n = win.takeBatch(batch, kMaxBatchRecords, true);
@@ -395,7 +400,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_record_layout_and_roundtrip);
     RUN_TEST(test_crc32_known_vector);
     RUN_TEST(test_base64_known_vectors);
-    RUN_TEST(test_golden_c1_and_ce1_frames);
+    RUN_TEST(test_golden_c2_and_ce1_frames);
     RUN_TEST(test_ring_empty_full_wrap_and_loss);
     RUN_TEST(test_counter_tracker_report_reset_wrap_first_saturation);
     RUN_TEST(test_capture_window_preroll_tail_ce1_and_fault_edge);
