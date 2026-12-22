@@ -261,7 +261,7 @@ void DimmedPump::loop() {
 #endif
         return;
     }
-    _psm.set(static_cast<unsigned>(power));
+    _psm.set(GaggiuinoPsmState::fromPercent(power));
 #if GM_LOG_LEVEL > 0 && GM_CONTROL_LOG
     trace.psmOut = _psm.traceOutputLocked();
     trace.havePsmOut = true;
@@ -321,7 +321,7 @@ void DimmedPump::commandPump(ControlMode mode, float power, float pressure, floa
     command = {mode, power, pressure, flow, token};
     if (mode == ControlMode::POWER) {
         _power = power;
-        _psm.set(static_cast<unsigned>(power));
+        _psm.set(GaggiuinoPsmState::fromPercent(power));
     }
 }
 #endif

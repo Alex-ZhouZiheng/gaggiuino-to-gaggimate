@@ -14,7 +14,7 @@ class GaggiuinoPsm {
     void begin();
     // Only the command receiver may authorize a new demand.
     bool authorize();
-    void set(unsigned duty);
+    void set(unsigned duty); // 0..GaggiuinoPsmState::FULL
     void stop();
     void poll();
     // Logs and resets the diagnostic counters. Call from a task, at most about once a second.
@@ -26,7 +26,7 @@ class GaggiuinoPsm {
         uint32_t busy;
     };
     struct TraceOutput {
-        uint8_t duty;
+        uint8_t duty; // whole percent
         bool qualified;
         bool authorized;
     };
