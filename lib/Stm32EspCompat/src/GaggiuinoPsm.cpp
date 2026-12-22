@@ -93,7 +93,7 @@ bool GaggiuinoPsm::authorize() {
 }
 void GaggiuinoPsm::set(unsigned value) {
     coffee::Guard lock;
-    if (!authorized || coffee::faults || token != coffee::generation[coffee::Pump] || value > 100) {
+    if (!authorized || coffee::faults || token != coffee::generation[coffee::Pump] || value > GaggiuinoPsmState::FULL) {
         stop();
         return;
     }
@@ -186,7 +186,7 @@ void GaggiuinoPsm::report() {
         cps = qualifiedCps;
         div = divider;
         width = TIM2->ARR;
-        currentDuty = duty;
+        currentDuty = GaggiuinoPsmState::toPercent(duty);
         isQualified = qualified;
         isAuthorized = authorized && token == coffee::generation[coffee::Pump];
     }
@@ -208,7 +208,7 @@ GaggiuinoPsm::TraceCounters GaggiuinoPsm::traceCountersLocked() const {
 }
 
 GaggiuinoPsm::TraceOutput GaggiuinoPsm::traceOutputLocked() const {
-    const uint8_t d = duty > 100u ? 100u : static_cast<uint8_t>(duty);
-    return {d, qualified, authorized && token == coffee::generation[coffee::Pump]};
+    const uint8_t percent = static_cast<uint8_t>(GaggiuinoPsmState::toPercent(duty));
+    return {percent, qualified, authorized && token == coffee::generation[coffee::Pump]};
 }
 #endif

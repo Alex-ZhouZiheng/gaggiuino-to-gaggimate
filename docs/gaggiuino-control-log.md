@@ -101,7 +101,7 @@ Values are integers in microseconds (0.1 ms histogram resolution over 0–40 ms;
 | 32 | `targetDerivative` | `f32` | `getFilteredSetpointDerivative()` (bar/s) |
 | 36 | `requestedPower` | `f32` | `demand.power` in POWER mode, else `_controllerPower`; quiet NaN if `update()` did not run |
 | 40 | `mode` | `u8` | `0=POWER`, `1=PRESSURE`, `2=FLOW` |
-| 41 | `duty` | `u8` | Actual PSM saved duty at end of cycle (0–100) |
+| 41 | `duty` | `u8` | PSM duty at end of cycle, rounded to a whole percent (0–100); the PSM itself works in 0.1 % steps |
 | 42 | `fired` | `u8` | PSM gate pulses launched since previous cycle (saturated at 255) |
 | 43 | `skipped` | `u8` | PSM `advance()` skips since previous cycle (saturated at 255) |
 | 44 | `busy` | `u8` | Previous pulse still active events since previous cycle (saturated at 255) |
